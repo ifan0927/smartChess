@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smartchess.local/protocol/v1/common.json",
+  "$defs": {
+    "square": {"type": "string", "pattern": "^[a-h][1-8]$"},
+    "occ": {"type": "string", "pattern": "^0x[0-9a-f]{16}$", "description": "uint64 occupancy, a1 = bit 0, h8 = bit 63"},
+    "bootId": {"type": "string", "pattern": "^[0-9a-f]{8,32}$"},
+    "color": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"}
+  }
+}

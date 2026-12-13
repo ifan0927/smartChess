@@ -1,0 +1,3 @@
+{"boot_id":"9f2c1a7e","seq":9,"occ":"0xffff00001000efff",
+ "events":[{"sq":"e2","op":"lift","t":51234},{"sq":"e4","op":"place","t":52010}],
+ "input":{"src":"clock","event":"press"}}

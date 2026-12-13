@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smartchess.local/protocol/v1/response.json",
+  "title": "200 response of /v1/hello and /v1/report",
+  "type": "object",
+  "required": ["state", "commit", "leds"],
+  "properties": {
+    "state": {"enum": ["menu", "setup", "await_player", "opponent_thinking", "await_opponent_sync", "out_of_sync", "promotion_select", "game_over"]},
+    "commit": {"type": "boolean"},
+    "leds": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "required": ["sq", "c"],
+        "properties": {
+          "sq": {"$ref": "common.json#/$defs/square"},
+          "c": {"$ref": "common.json#/$defs/color"},
+          "fx": {"enum": ["solid", "blink"]}
+        },
+        "additionalProperties": false
+      }
+    },
+    "voice": {
+      "type": ["array", "null"],
+      "items": {
+        "oneOf": [
+          {"type": "object", "required": ["sys"], "properties": {"sys": {"type": "string", "pattern": "^[a-z0-9_]+$"}}, "additionalProperties": false},
+          {"type": "object", "required": ["ai"], "properties": {"ai": {"type": "string", "minLength": 1}}, "additionalProperties": false}
+        ]
+      }
+    },
+    "anim": {"enum": [null, "celebrate", "thinking"]},
+    "poll_ms": {"type": ["integer", "null"], "minimum": 100},
+    "game": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "required": ["id", "fen", "side", "mode", "level"],
+          "properties": {
+            "id": {"type": "string"},
+            "fen": {"type": "string"},
+            "side": {"enum": ["w", "b"]},
+            "mode": {"enum": ["vs_ai", "two_player", "grandparent"]},
+            "level": {"type": "integer", "minimum": 0}
+          }
+        }
+      ]
+    },
+    "settings": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "properties": {
+            "volume": {"type": "integer", "minimum": 0, "maximum": 10},
+            "brightness": {"type": "integer", "minimum": 0, "maximum": 100}
+          },
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

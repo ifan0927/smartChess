@@ -1,0 +1,4 @@
+{"state":"menu","commit":true,
+ "leds":[{"sq":"d4","c":"#FFB000","fx":"blink"},{"sq":"e4","c":"#404040"}],
+ "voice":[{"sys":"hello"},{"sys":"resume_ask"},{"sys":"menu_resume"}],
+ "game":null,"settings":{"volume":6,"brightness":40}}

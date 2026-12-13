@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smartchess.local/protocol/v1/hello.request.json",
+  "title": "POST /v1/hello request",
+  "type": "object",
+  "required": ["proto", "fw", "voice_pack", "boot_id", "occ"],
+  "properties": {
+    "proto": {"const": 1},
+    "fw": {"type": "string"},
+    "voice_pack": {"type": "integer", "minimum": 1},
+    "boot_id": {"$ref": "common.json#/$defs/bootId"},
+    "occ": {"$ref": "common.json#/$defs/occ"}
+  }
+}
