@@ -1,0 +1,21 @@
+# AGENTS.md
+
+Guidance for AI agents working in this repo.
+
+## Project
+Smart chessboard gift. Board = dumb I/O (ESP32-S3), logic = Go backend on Cloud Run + Firestore.
+Design source of truth lives outside the repo (project plan); repo-level decisions go in `docs/decisions.md`.
+
+## Rules
+- Monorepo: `firmware/`, `backend/`, `docs/`. Do not add top-level dirs without a reason.
+- Protocol changes must update `docs/protocol/`, firmware and backend in the same PR.
+- Board always sends full state; backend always returns a full LED frame (idempotent).
+- Secrets (LLM/TTS keys) stay in the backend only. Never commit tokens or Wi-Fi credentials.
+- Don't pick a framework/library listed as open in `docs/decisions.md` without asking.
+- Prefer the smallest playable version over extra features.
+- Branch + PR for every change; the owner reviews and merges.
+
+## Conventions
+- Code comments and commit messages in English.
+- Discussion with the owner in Traditional Chinese. The owner is a backend engineer
+  but new to hardware: explain wiring, part numbers and safety notes for hardware changes.
