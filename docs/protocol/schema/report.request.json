@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smartchess.local/protocol/v1/report.request.json",
+  "title": "POST /v1/report request",
+  "type": "object",
+  "required": ["boot_id", "seq", "occ", "events", "input"],
+  "properties": {
+    "boot_id": {"$ref": "common.json#/$defs/bootId"},
+    "seq": {"type": "integer", "minimum": 1},
+    "occ": {"$ref": "common.json#/$defs/occ"},
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["sq", "op"],
+        "properties": {
+          "sq": {"$ref": "common.json#/$defs/square"},
+          "op": {"enum": ["lift", "place"]},
+          "t": {"type": "integer", "minimum": 0, "description": "ms since boot"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "overflow": {"type": "boolean"},
+    "input": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "required": ["src", "event"],
+          "properties": {
+            "src": {"const": "clock"},
+            "event": {"enum": ["press", "long"]}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["src", "event"],
+          "properties": {
+            "src": {"const": "knob"},
+            "event": {"enum": ["press", "long"]}
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["src", "event", "delta"],
+          "properties": {
+            "src": {"const": "knob"},
+            "event": {"const": "rotate"},
+            "delta": {"type": "integer", "not": {"const": 0}}
+          },
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

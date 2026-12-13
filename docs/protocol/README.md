@@ -1,25 +1,186 @@
-# Board <-> backend protocol (v1, draft)
+# Board <-> backend protocol (v1)
 
-Any change here must be mirrored in `firmware/` and `backend/` in the same PR.
+Status: **v1, agreed 2026-12-13** (replaces the earlier draft).
+Any change here must be mirrored in `firmware/` and `backend/` in the same PR,
+and in the browser board simulator.
 
-## Conventions
-- Squares: `a1` = bit 0 ... `h8` = bit 63. `occ` is a 64-bit occupancy bitmap (hex string).
-- Board always sends full state, never diffs.
-- Response always carries the full LED frame; squares not listed are off.
-- Every request: `board_id` + token headers, HTTPS only (root CA pinned in firmware).
-- Transport is abstracted: v1 is HTTP POST + keep-alive.
+Related files:
+- `system-voices.md` – catalog of pre-recorded system voice keys (part of the protocol)
+- `schema/` – JSON Schema (draft 2020-12) for every request / response body
+- `examples/` – example bodies, validated against the schemas
+- `user-stories.md` – power-on to game-over walkthrough used to check this design
 
-## Messages
-```jsonc
-// Board -> backend
-POST /hello  {"board_id":"nephew-01","fw":"0.1.0"}
-POST /move   {"board_id":"nephew-01","seq":42,"occ":"0x...",
-              "events":[{"sq":"f3","op":"lift"},{"sq":"e5","op":"lift"},{"sq":"e5","op":"place"}]}
-POST /input  {"src":"knob","event":"rotate","delta":1}   // knob: rotate/press/long; clock: press/long
+## 1. Design rules
 
-// Backend -> board (response body)
-{"leds":[{"sq":"e7","c":"#FFB000"}],"voice_id":"v_123","state":"await_opponent_sync"}
+1. **Board is dumb I/O.** Rules, menus and the game state machine live in the backend.
+2. **Board always sends full state** (`occ` + all events since the last commit), never diffs.
+3. **Backend always returns a full LED frame.** Squares not listed are off. Receiving the
+   same response twice gives the same result.
+4. **One endpoint drives everything** (`POST /v1/report`). A browser simulator only needs
+   to implement `hello`, `report` and `voice`.
+5. **Move replies are immediate.** AI (LLM + TTS) voice is fetched separately and never
+   blocks play.
 
-GET /voice/{id}  -> 16 kHz mono PCM/WAV, streamed
+## 2. Transport and auth
+
+- HTTPS only. Firmware embeds the root CA. HTTP/1.1 keep-alive.
+- All paths are prefixed with `/v1/`. Protocol version is also sent in `/hello` (`proto`).
+- Every request carries:
+  ```
+  Authorization: Bearer <token>     # stored in ESP32 NVS, revocable
+  X-Board-Id: nephew-01             # simulator boards use the "sim-" prefix
+  Content-Type: application/json
+  ```
+- v1 tokens are created by hand in Firestore (no registration flow).
+- The backend enables CORS for configured simulator origins.
+
+## 3. Conventions
+
+| Item | Format |
+|---|---|
+| Square | `"a1"` … `"h8"`. Bit index: `a1` = 0, `b1` = 1, … `h1` = 7, `a2` = 8, … `h8` = 63 |
+| `occ` | uint64 occupancy bitmap as a 16-digit hex string with `0x` prefix, e.g. the start position is `"0xffff00000000ffff"`. A string, because JSON numbers can't hold uint64 in JavaScript |
+| Color | `"#RRGGBB"`. Firmware applies its own brightness cap |
+| Board orientation | Fixed: rank 1 is always on the same physical side. Playing black does not flip squares |
+
+## 4. Endpoints
+
+### 4.1 `POST /v1/hello`
+
+Sent after every boot once Wi-Fi is up (it also wakes Cloud Run).
+
+```json
+{"proto":1,"fw":"0.1.0","voice_pack":1,"boot_id":"9f2c1a7e","occ":"0xffff00000000ffff"}
 ```
-Move responses return immediately; voice is fetched separately.
+
+| Field | Meaning |
+|---|---|
+| `proto` | Protocol major version (this document = 1) |
+| `fw` | Firmware version |
+| `voice_pack` | Version of the system voice catalog burned into flash (`system-voices.md`) |
+| `boot_id` | Random id generated at each boot (8+ hex chars). Scopes `seq` |
+| `occ` | Current occupancy, so the backend can resume a game or start setup guidance |
+
+Response: a normal [Response](#5-response) describing the current screen
+(resume prompt, menu, setup guidance, or the game in progress).
+
+### 4.2 `POST /v1/report`
+
+Sent on **every** change: a debounced lift/place, a button press, a knob rotation, or
+when `poll_ms` asks for it.
+
+```json
+{"boot_id":"9f2c1a7e","seq":42,"occ":"0xffff00000000efff",
+ "events":[{"sq":"e2","op":"lift","t":51234}],
+ "input":null}
+```
+
+| Field | Meaning |
+|---|---|
+| `boot_id` | Same value as the `/hello` of this boot |
+| `seq` | Starts at 1 after each boot, +1 for every new request. A retry after a timeout or 5xx resends the identical body with the same `seq` |
+| `occ` | Current occupancy |
+| `events` | All `lift` / `place` events since the last `commit`, oldest first. `t` (optional) = ms since boot |
+| `overflow` | Optional, `true` if the board had to drop oldest events (buffer holds at least 128) |
+| `input` | `null`, or one user input: `{"src":"clock","event":"press"}`, `{"src":"clock","event":"long"}`, `{"src":"knob","event":"press"}`, `{"src":"knob","event":"long"}`, `{"src":"knob","event":"rotate","delta":-2}` |
+
+The confirm button is just `{"src":"clock","event":"press"}`; there is no separate
+"move" endpoint.
+
+**Idempotency.** The backend stores the last `(boot_id, seq)` and its response.
+- Same `(boot_id, seq)` again → return the stored response, do nothing else.
+- Lower `seq` for the current `boot_id` → `409 stale_seq`.
+- A new `boot_id` is accepted only after `/hello` for it.
+
+### 4.3 `GET /v1/voice/{id}`
+
+Fetches an AI voice line (LLM + TTS) referenced by `{"ai":"<id>"}` in a response.
+
+- `200` – `audio/wav`, 16 kHz, mono, 16-bit PCM, streamed. The backend may hold the
+  request until TTS is ready (up to ~10 s), then starts streaming.
+- `204` – not ready in time or generation failed: skip it.
+- `404` – unknown id: skip it.
+
+### 4.4 Later (not in v1)
+- `POST /v1/games` – upload games played offline (PGN).
+- Firmware OTA: an optional `fw_update` field in the `/hello` response.
+
+## 5. Response
+
+Every `200` from `/hello` and `/report` has this shape:
+
+```json
+{
+  "state": "await_opponent_sync",
+  "commit": true,
+  "leds": [{"sq":"e7","c":"#FFB000"},{"sq":"e5","c":"#FFB000","fx":"blink"}],
+  "voice": [{"sys":"opponent_moved"},{"ai":"v_123"}],
+  "anim": null,
+  "poll_ms": null,
+  "game": {"id":"g_20261213_01","fen":"rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",
+           "side":"w","mode":"vs_ai","level":2},
+  "settings": null
+}
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `state` | yes | See [§6](#6-states). Informational: firmware must not branch on it (except for logging); the simulator shows it |
+| `commit` | yes | `true` = the backend has absorbed the events of **this request** into a new base. The board deletes those events from its buffer (events that happened while the request was in flight stay) |
+| `leds` | yes | Full frame. `fx`: `"solid"` (default) or `"blink"`. Squares not listed are off |
+| `voice` | no | Ordered list of clips: `{"sys":"<key>"}` (pre-recorded, see `system-voices.md`) or `{"ai":"<id>"}` (fetch via `/v1/voice/{id}`). **Present** → stop whatever is playing and play this list. **Absent / null** → leave current playback alone. `[]` → stop playback |
+| `anim` | no | Built-in firmware animation, played instead of `leds` until done: `"celebrate"` (one-shot, then show `leds`), `"thinking"` (loops until the next response) |
+| `poll_ms` | no | If set, the board sends a `report` with no new input after this many ms even if nothing changed (e.g. AI still thinking). Absent = don't poll |
+| `game` | no | Current game, `null` when no game is active. `side` = the side the player at the board controls (`"w"`/`"b"`; in two-player modes the side to move). `mode` = `"vs_ai"` / `"two_player"` / `"grandparent"`. `level` = difficulty index. Used for offline takeover |
+| `settings` | no | `{"volume":0-10,"brightness":0-100}`. Absent = unchanged. Firmware stores them in NVS |
+
+## 6. States
+
+| State | Meaning |
+|---|---|
+| `menu` | Choosing resume / mode / level / side, or the in-game menu (hint, undo, resign, settings). LEDs mark options, knob moves, voice reads them, confirm selects |
+| `setup` | Guiding the initial setup: green = piece missing, red = square should be empty |
+| `await_player` | Player's turn. Lifts may show hints (grandparent mode). Confirm submits the move |
+| `opponent_thinking` | Engine still computing; response carries `poll_ms` and usually `anim:"thinking"` |
+| `await_opponent_sync` | Opponent move shown on LEDs; waiting for the player to move it physically. Detected automatically from `occ`, no confirm needed |
+| `out_of_sync` | Physical board differs from the expected position (knocked piece, wrong move during sync, after undo). Red/green guidance until it matches |
+| `promotion_select` | Reserved for later. v1 always promotes to a queen (voice `promote_queen`) |
+| `game_over` | Checkmate / draw / resign. Confirm returns to `menu` |
+
+An illegal move is **not** an error: `200`, `state` stays `await_player`, `commit:false`,
+red LEDs and `{"sys":"illegal_move"}`.
+
+## 7. Errors
+
+Non-2xx responses have the body `{"error":{"code":"<code>","message":"<text>"}}`.
+The board keeps its current LED frame and overlays a local status effect.
+
+| HTTP | `code` | Board behaviour |
+|---|---|---|
+| 400 | `bad_request` | Log, do not retry the same body; continue with the next change |
+| 401 | `unauthorized` | Stop online play, play `sys:need_adult`, go offline |
+| 409 | `stale_seq` | Send `/hello` again (resync) |
+| 409 | `need_hello` | Send `/hello` again |
+| 426 | `proto_unsupported` | Go offline, play `sys:need_adult` |
+| 5xx / timeout / network | – | Retry the same request (same `seq`) with backoff 1 s, 2 s, 4 s … max 8 s; local "connecting" effect |
+
+## 8. Firmware behaviour rules (the simulator must follow them too)
+
+1. **One request in flight.** Changes that happen meanwhile are queued and go in the next
+   `report`. Knob rotations during that time are summed into one `delta`.
+2. **Debounce** every square: a change counts only after it is stable for ~80 ms.
+3. **Timeouts:** 10 s for `/hello` and `/report` (Cloud Run cold start), 12 s for `/voice`.
+   If no response after 0.5 s, show the local "waiting" effect.
+4. **Offline takeover:** after ~30 s of failed retries, play `sys:offline_mode` and
+   continue locally from the last `game` (fen, side, mode, level). In v1 that game stays
+   local until it ends; it is not merged back into the backend mid-game.
+5. **Idle:** firmware dims LEDs on its own after a few minutes without changes. No heartbeat.
+6. **Voice:** system clips play from flash by key. If a key is unknown (older
+   `voice_pack`), skip it.
+
+## 9. Versioning
+
+- Additive optional fields do not change `proto`. Clients ignore unknown fields.
+- Breaking changes bump `proto` and the path (`/v2/`).
+- Adding system voice keys bumps `voice_pack`; the backend only sends keys the board's
+  `voice_pack` has.

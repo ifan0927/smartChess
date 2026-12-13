@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://smartchess.local/protocol/v1/error.json",
+  "title": "Non-2xx error body",
+  "type": "object",
+  "required": ["error"],
+  "properties": {
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": {"enum": ["bad_request", "unauthorized", "stale_seq", "need_hello", "proto_unsupported", "internal"]},
+        "message": {"type": "string"}
+      }
+    }
+  }
+}

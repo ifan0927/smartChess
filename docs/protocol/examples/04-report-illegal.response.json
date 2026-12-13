@@ -1,0 +1,3 @@
+{"state":"await_player","commit":false,
+ "leds":[{"sq":"e2","c":"#00FF00"},{"sq":"e5","c":"#FF0000","fx":"blink"}],
+ "voice":[{"sys":"illegal_move"}]}
