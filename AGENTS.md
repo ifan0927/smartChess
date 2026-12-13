@@ -7,8 +7,8 @@ Smart chessboard gift. Board = dumb I/O (ESP32-S3), logic = Go backend on Cloud 
 Design source of truth lives outside the repo (project plan); repo-level decisions go in `docs/decisions.md`.
 
 ## Rules
-- Monorepo: `firmware/`, `backend/`, `docs/`. Do not add top-level dirs without a reason.
-- Protocol changes must update `docs/protocol/`, firmware and backend in the same PR.
+- Monorepo: `firmware/`, `backend/`, `simulator/` (browser board), `docs/`. Do not add top-level dirs without a reason.
+- Protocol changes must update `docs/protocol/`, firmware, backend and simulator in the same PR.
 - Board always sends full state; backend always returns a full LED frame (idempotent).
 - Secrets (LLM/TTS keys) stay in the backend only. Never commit tokens or Wi-Fi credentials.
 - Don't pick a framework/library listed as open in `docs/decisions.md` without asking.
