@@ -9,6 +9,7 @@ Related files:
 - `schema/` – JSON Schema (draft 2020-12) for every request / response body
 - `examples/` – example bodies, validated against the schemas
 - `user-stories.md` – power-on to game-over walkthrough used to check this design
+- `simulator-findings.md` – open questions found with the browser simulator (`/simulator`), not yet part of v1
 
 ## 1. Design rules
 

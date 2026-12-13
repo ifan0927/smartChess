@@ -1,0 +1,9 @@
+{
+  "name": "smartchess-simulator",
+  "private": true,
+  "type": "module",
+  "description": "Browser simulator of the smart chessboard (protocol v1). No build step.",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}
