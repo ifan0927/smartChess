@@ -18,3 +18,6 @@
 - [ ] Offline engine + rules library on the ESP32
 - [ ] Backend layout / HTTP framework, deploy tooling
 - [ ] Square size, magnet, panel thickness, DRV5033 AJ vs FA (after phase 1 experiments)
+- [ ] Sensor strip v0.1 (`hardware/sensor-strip/`), proposed, pending owner review: 40 mm squares,
+  one MCP23017 per 8-cell strip (addresses 0x20-0x27, GPA7/GPB7 unused because they are output only),
+  8-pin daisy chain, FA in cells 1-4 and AJ in cells 5-8 so the first strip settles the FA/AJ question
