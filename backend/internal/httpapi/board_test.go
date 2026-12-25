@@ -75,9 +75,11 @@ type board struct {
 	events []protocol.Event
 	boot   string
 	clock  int64 // ms since boot
-	seq    int64
-	last   protocol.Response
-	raw    []byte
+	// The piece used to pick menu options: where it is and where it belongs.
+	token, home string
+	seq         int64
+	last        protocol.Response
+	raw         []byte
 }
 
 var schemas = func() map[string]*jsonschema.Schema {
@@ -259,23 +261,60 @@ func (b *board) report(in *protocol.Input) {
 
 func (b *board) press() { b.t.Helper(); b.report(&protocol.Input{Src: "clock", Event: "press"}) }
 func (b *board) knob()  { b.t.Helper(); b.report(&protocol.Input{Src: "knob", Event: "press"}) }
-func (b *board) back()  { b.t.Helper(); b.report(&protocol.Input{Src: "knob", Event: "long"}) }
+func (b *board) hold()  { b.t.Helper(); b.report(&protocol.Input{Src: "clock", Event: "long"}) }
 func (b *board) rotate(d int) {
 	b.t.Helper()
 	b.report(&protocol.Input{Src: "knob", Event: "rotate", Delta: d})
 }
 
-// choose turns the knob until the wanted option is announced, then confirms.
+// choose picks a menu option the way the player does: with a piece on the lit squares
+// before a game, with the button alone during one.
 func (b *board) choose(key string) {
 	b.t.Helper()
-	for range 10 {
-		if slices.Contains(b.voice(), key) {
+	if k := b.state().Menu.Kind; k == "ingame" || k == "confirm" {
+		for range 6 {
+			if slices.Contains(b.voice(), key) {
+				b.hold()
+				return
+			}
 			b.press()
+		}
+		b.t.Fatalf("menu option %s not found", key)
+	}
+	if !slices.Contains(b.voice(), key) {
+		b.pick(key)
+	}
+	b.press()
+}
+
+// pick walks one piece over the lit squares until the option is announced.
+func (b *board) pick(key string) {
+	b.t.Helper()
+	leds := b.last.LEDs
+	if b.token == "" {
+		s := b.occ().Squares()[8].String()
+		b.token, b.home = s, s
+	}
+	for _, l := range leds {
+		if l.Sq.String() == b.token {
+			continue
+		}
+		b.place(l.Sq.String(), b.lift(b.token))
+		b.token = l.Sq.String()
+		b.report(nil)
+		if slices.Contains(b.voice(), key) {
 			return
 		}
-		b.rotate(1)
 	}
 	b.t.Fatalf("menu option %s not found", key)
+}
+
+// tokenHome puts the piece used for the menus back.
+func (b *board) tokenHome() {
+	if b.token != b.home {
+		b.place(b.home, b.lift(b.token))
+	}
+	b.token, b.home = "", ""
 }
 
 func (b *board) voice() []string {
@@ -340,6 +379,12 @@ func (b *board) start(mode, side string) {
 	if mode != game.ModeTwoPlayer {
 		b.choose("menu_side_" + side)
 	}
+	if b.token != b.home {
+		b.want(protocol.StateSetup, "setup_start")
+		b.tokenHome()
+		b.report(nil)
+	}
+	b.token, b.home = "", ""
 	b.want(protocol.StateSetup, "setup_ready")
 	b.press()
 }

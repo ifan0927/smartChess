@@ -25,7 +25,7 @@ const (
 func TestWholeGameAgainstAI(t *testing.T) {
 	b := newBoard(t)
 	b.hello(protocol.ReasonBoot)
-	b.want("menu", "hello", "menu_mode_vs_ai")
+	b.want("menu", "hello", "pick_by_piece", "menu_mode_vs_ai")
 	b.press()
 	b.want("menu", "menu_level_easy")
 	b.rotate(4) // wraps around
@@ -63,10 +63,11 @@ func TestWholeGameAgainstAI(t *testing.T) {
 	b.report(nil)
 	b.want("game_over") // no repeated voice or animation
 	b.press()
-	b.want("menu", "menu_mode_vs_ai")
+	b.want("menu", "pick_by_piece", "menu_mode_vs_ai")
 
 	// The next game asks to set up the pieces again.
 	b.choose("menu_mode_two_player")
+	b.token, b.home = "", ""
 	b.want("setup", "setup_start")
 	if b.led("e2") != ledGreen || b.led("e4") != ledRed {
 		t.Errorf("setup LEDs %v", b.last.LEDs)
@@ -269,7 +270,7 @@ func TestOpponentCaptureAcrossReconnects(t *testing.T) {
 		q := b.lift("d8")
 		if reboot {
 			b.reboot()
-			b.want("menu", "hello", "resume_ask", "menu_resume")
+			b.want("menu", "hello", "resume_ask", "pick_by_piece", "menu_resume")
 			b.press()
 			b.want("await_opponent_sync", "opponent_moved")
 		} else {
@@ -420,9 +421,9 @@ func TestThinking(t *testing.T) {
 	}
 	b.report(nil)
 	b.want("opponent_thinking")
-	b.knob() // the menu works meanwhile
-	b.want("menu", "menu_undo")
-	b.back()
+	b.hold() // the menu works meanwhile
+	b.want("menu", "pick_by_button", "menu_back")
+	b.hold()
 	b.want("await_opponent_sync", "opponent_moved")
 }
 
@@ -439,7 +440,7 @@ func TestUndo(t *testing.T) {
 		b.start("vs_ai", "white")
 		b.playVsAI("e2e4 d7d5")
 		b.playVsAI("e4d5 d8d5")
-		b.knob()
+		b.hold()
 		b.choose("menu_undo")
 		b.want("out_of_sync", "undo_done")
 		if b.led("d5") != ledAmber || b.led("d8") != ledAmber+" blink" {
@@ -468,7 +469,7 @@ func TestUndo(t *testing.T) {
 		b.move("e2e4")
 		b.press()
 		b.want("await_opponent_sync", "opponent_moved")
-		b.knob()
+		b.hold()
 		b.choose("menu_undo")
 		b.move("e4e2")
 		b.report(nil)
@@ -481,7 +482,7 @@ func TestUndo(t *testing.T) {
 		b.start("vs_ai", "black")
 		b.move("e2e4")
 		b.report(nil)
-		b.knob()
+		b.hold()
 		b.choose("menu_undo")
 		b.want("await_player")
 		if b.moves() != "e2e4" {
@@ -505,7 +506,7 @@ func TestUndo(t *testing.T) {
 				b.press()
 			}
 			for i := len(played) - 1; i >= 0; i-- {
-				b.knob()
+				b.hold()
 				b.choose("menu_undo")
 				b.undoPhysically(line(strings.Join(played[:i], " ")), played[i])
 				b.want("await_player", "your_turn")
@@ -521,16 +522,12 @@ func TestMenuKeepsTheMoveInProgress(t *testing.T) {
 	b.play("e2e4 d7d5")
 	b.lift("d5")
 	b.report(nil)
-	b.knob()
-	b.want("menu", "menu_undo")
-	b.choose("menu_volume")
-	b.rotate(-2)
-	if b.last.Settings == nil || b.last.Settings.Volume != 4 {
-		t.Errorf("%s", b.raw)
-	}
+	b.hold()
+	b.want("menu", "pick_by_button", "menu_back")
 	b.press()
 	b.want("menu", "menu_undo")
-	b.back()
+	b.choose("menu_back")
+	b.want("await_player")
 	b.place("d5", b.lift("e4"))
 	b.press()
 	if !strings.HasSuffix(b.moves(), "e4d5") {
@@ -542,9 +539,8 @@ func TestHint(t *testing.T) {
 	b := newBoard(t)
 	b.start("vs_ai", "white")
 	b.ai.hint = "g1f3"
-	b.knob()
-	b.want("menu", "menu_hint")
-	b.press()
+	b.hold()
+	b.choose("menu_hint")
 	b.want("await_player")
 	if b.led("g1") != "#0080FF blink" || b.led("f3") != "#0080FF blink" {
 		t.Errorf("%v", b.last.LEDs)
@@ -554,17 +550,26 @@ func TestHint(t *testing.T) {
 func TestResignAndNewGame(t *testing.T) {
 	b := newBoard(t)
 	b.start("vs_ai", "white")
-	b.knob()
+	b.hold()
+	b.choose("menu_resign")
+	b.want("menu", "confirm_ask", "menu_back")
+	b.hold() // held once too often: nothing happens
+	b.want("await_player")
+	b.hold()
+	b.choose("menu_resign")
 	b.choose("menu_resign")
 	b.want("game_over", "resigned")
 	b.press()
-	b.want("menu", "menu_mode_vs_ai")
+	b.want("menu", "pick_by_piece", "menu_mode_vs_ai")
 	b.choose("menu_mode_two_player")
+	b.tokenHome()
+	b.report(nil)
 	b.press()
 	b.want("await_player")
-	b.knob()
+	b.hold()
 	b.choose("menu_new_game")
-	b.want("menu", "menu_mode_vs_ai")
+	b.choose("menu_new_game")
+	b.want("menu", "pick_by_piece", "menu_mode_vs_ai")
 }
 
 func TestGrandparentHelpsOneSide(t *testing.T) {
@@ -608,7 +613,7 @@ func TestResume(t *testing.T) {
 	// Power cut, and somebody knocked a piece off meanwhile.
 	delete(b.pieces, sq("a2"))
 	b.reboot()
-	b.want("menu", "hello", "resume_ask", "menu_resume")
+	b.want("menu", "hello", "resume_ask", "pick_by_piece", "menu_resume")
 	b.press()
 	b.want("out_of_sync", "out_of_sync")
 	if b.led("a2") != ledGreen {
@@ -624,7 +629,7 @@ func TestResume(t *testing.T) {
 	b.want("await_player")
 	b.reboot()
 	b.choose("menu_new_game")
-	b.want("menu", "menu_mode_vs_ai")
+	b.want("menu", "pick_by_piece", "menu_mode_vs_ai")
 }
 
 func TestResyncStaysOnTheSameScreen(t *testing.T) {
@@ -634,10 +639,11 @@ func TestResyncStaysOnTheSameScreen(t *testing.T) {
 	b.hello(protocol.ReasonResync)
 	b.want("await_player")
 	b.wantSame()
-	b.knob()
+	b.hold()
 	b.hello(protocol.ReasonResync)
 	b.want("menu")
 	b.press()
+	b.hold()
 	b.want("out_of_sync", "undo_done")
 }
 
@@ -722,6 +728,105 @@ func TestCORS(t *testing.T) {
 			t.Errorf("%s: %q", origin, got)
 		}
 	}
+}
+
+func TestPieceMenu(t *testing.T) {
+	b := newBoard(t)
+	b.hello(protocol.ReasonBoot)
+	if b.led("b4") != ledGreen+" blink" || b.led("d4") != "#0080FF" || b.led("f4") != ledAmber {
+		t.Errorf("%v", b.last.LEDs)
+	}
+	p := b.lift("e2")
+	b.report(nil)
+	b.want("menu")
+	b.place("e4", p) // not a lit square
+	b.report(nil)
+	b.want("menu")
+	b.place("f4", b.lift("e4"))
+	b.report(nil)
+	b.want("menu", "menu_mode_grandparent")
+	b.place("b4", b.lift("f4")) // changes their mind
+	b.report(nil)
+	b.want("menu", "menu_mode_vs_ai")
+	b.press()
+	b.want("menu", "menu_level_easy")
+	if b.led("b4") != "" || b.led("b5") == "" {
+		t.Errorf("the next menu must use empty squares: %v", b.last.LEDs)
+	}
+	b.place("f5", b.lift("b4")) // placed and pressed before the next request
+	b.press()
+	b.want("menu", "menu_side_white")
+	if b.state().Draft.Level != 2 {
+		t.Errorf("%+v", b.state().Draft)
+	}
+	b.hold()
+	b.want("menu", "menu_level_easy")
+	b.hold()
+	b.want("menu", "menu_mode_vs_ai")
+}
+
+// After a game the pieces stand anywhere, also where the options usually are.
+func TestPieceMenuOnAFullBoard(t *testing.T) {
+	b := newBoard(t)
+	b.pieces = map[protocol.Square]chess.Piece{}
+	for s := protocol.Square(8); s < 40; s++ {
+		b.pieces[s] = chess.WhitePawn
+	}
+	b.hello(protocol.ReasonBoot)
+	if len(b.last.LEDs) != 3 {
+		t.Fatalf("%v", b.last.LEDs)
+	}
+	for _, l := range b.last.LEDs {
+		if b.occ().Has(l.Sq) {
+			t.Errorf("option on the occupied square %v", l.Sq)
+		}
+	}
+	b.choose("menu_mode_grandparent")
+	b.want("menu", "menu_side_white")
+}
+
+func TestChangingOnesMindAtTheResumePrompt(t *testing.T) {
+	b := newBoard(t)
+	b.start("two_player", "")
+	b.play("e2e4")
+	b.reboot()
+	b.pick("menu_new_game")
+	b.pick("menu_resume")
+	b.press()
+	b.want("out_of_sync", "out_of_sync") // the piece used to choose has to go back
+	b.tokenHome()
+	b.report(nil)
+	b.want("await_player", "your_turn")
+	b.wantSame()
+}
+
+func TestMovingAPieceClosesTheGameMenu(t *testing.T) {
+	b := newBoard(t)
+	b.start("two_player", "")
+	b.hold() // leaned on the button
+	b.press()
+	b.want("menu", "menu_undo")
+	b.move("e2e4")
+	b.want("await_player")
+	b.press()
+	if b.moves() != "e2e4" {
+		t.Error(b.moves())
+	}
+}
+
+func TestKnobStillWorks(t *testing.T) {
+	b := newBoard(t)
+	b.hello(protocol.ReasonBoot)
+	b.rotate(1)
+	b.want("menu", "menu_mode_two_player")
+	b.knob()
+	b.press()
+	b.want("await_player")
+	b.knob()
+	b.rotate(-1)
+	b.want("menu", "menu_new_game")
+	b.report(&protocol.Input{Src: "knob", Event: "long"})
+	b.want("await_player")
 }
 
 // Plays random games with everything a child does in between: hesitating, wrong moves,
@@ -827,7 +932,7 @@ func (b *board) copyOpponentMove() {
 
 func (b *board) undoRandom(l *rules.Line) {
 	b.t.Helper()
-	b.knob()
+	b.hold()
 	b.choose("menu_undo")
 	all := strings.Fields(strings.Join(b.allMoves(l), " "))
 	for i := len(all) - 1; i >= len(b.state().Game.Moves); i-- {

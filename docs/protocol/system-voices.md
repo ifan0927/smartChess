@@ -7,7 +7,7 @@ AI character lines are **not** here: they come from LLM + TTS via `GET /v1/voice
 
 Rules:
 - Keys are `snake_case` and never change meaning. Rewording a line is fine.
-- Adding keys bumps `voice_pack`. The backend only sends keys the board's
+- Adding keys bumps `voice_pack` once a board with recordings exists. Until then pack 1 still grows. The backend only sends keys the board's
   `voice_pack` (from `/hello`) contains.
 - The simulator ships the same files; until recordings exist it may read the text
   with the browser's speech synthesis.
@@ -18,6 +18,9 @@ Rules:
 | `offline_mode` | 現在沒有網路，我們用離線模式下。 | Offline takeover / offline boot |
 | `need_adult` | 棋盤需要大人幫忙設定一下喔。 | 401 / 426 / setup problem |
 | `resume_ask` | 要繼續上一盤嗎？ | Unfinished game found at `/hello` |
+| `pick_by_piece` | 把一顆棋子放到亮燈的格子來選，再按一下按鈕。 | Opening a piece menu |
+| `pick_by_button` | 按一下換下一個，按住就選它。 | Opening the in-game menu |
+| `confirm_ask` | 確定嗎？ | Before resigning or dropping a game |
 | `menu_resume` | 繼續上一盤 | Menu option |
 | `menu_new_game` | 開新的一盤 | Menu option |
 | `menu_mode_vs_ai` | 跟電腦下 | Menu option |
@@ -31,8 +34,8 @@ Rules:
 | `menu_hint` | 幫我想 | In-game menu |
 | `menu_undo` | 悔棋 | In-game menu |
 | `menu_resign` | 認輸 | In-game menu |
-| `menu_volume` | 音量 | In-game menu |
-| `menu_brightness` | 亮度 | In-game menu |
+| `menu_volume` | 音量 | Not used for now (settings move to the parents' web page) |
+| `menu_brightness` | 亮度 | Not used for now |
 | `menu_back` | 回到棋局 | In-game menu |
 | `setup_start` | 請照著燈號把棋子擺好。 | Entering `setup` |
 | `setup_ready` | 擺好了！按一下按鈕開始。 | Setup complete |

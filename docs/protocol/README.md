@@ -100,13 +100,14 @@ The confirm button is just `{"src":"clock","event":"press"}`; there is no separa
 
 What the buttons do is decided by the backend:
 
-| Input | In a menu | During setup | During a game | Game over |
-|---|---|---|---|---|
-| clock press | Select | Start (when complete) | Confirm the move; while pieces have to be moved for the backend: "done", or repeat the instruction | Back to the menu |
-| knob rotate | Next / previous option, change the value | – | – | – |
-| knob press | Select | Back to the menu | Open the in-game menu | Back to the menu |
-| knob long | One level back | Back to the menu | – | – |
-| clock long | – | – | – | – |
+| Input | Menu before a game | In-game menu | Setup | During a game | Game over |
+|---|---|---|---|---|---|
+| piece placed on a lit square | Move the cursor there | – (moving any piece closes the menu) | – | – | – |
+| clock press | Select | Next option | Start (when complete) | Confirm the move; while pieces have to be moved for the backend: "done", or repeat the instruction | Back to the menu |
+| clock long (held 1 s, sent while still held; no `press` follows) | One level back | Select | Back to the menu | Open the in-game menu | – |
+
+The board needs no knob. The knob inputs stay in the protocol for boards that have one:
+rotate moves the cursor, press selects (during a game: opens the menu), long goes back.
 
 **Idempotency.** The backend stores the last `(boot_id, seq)` and its response.
 - Same `(boot_id, seq)` again → return the stored response, do nothing else.
@@ -161,7 +162,7 @@ apply; `voice` and `anim:"celebrate"` are one-shot and only sent at the transiti
 
 | State | Meaning |
 |---|---|
-| `menu` | Choosing resume / mode / level / side, or the in-game menu (hint, undo, resign, settings). LEDs mark options, knob moves, voice reads them, confirm selects |
+| `menu` | Choosing resume / mode / level / side with a piece, or the in-game menu (back, hint, undo, resign, new game) with the button. One lit square per option, the cursor blinks, voice reads it |
 | `setup` | Guiding the initial setup: green = piece missing, red = square should be empty |
 | `await_player` | Player's turn. A lifted piece is lit; legal targets too in `two_player` and for the assisted side in `grandparent`. Confirm submits the move |
 | `opponent_thinking` | Engine still computing; response carries `poll_ms` and usually `anim:"thinking"` |
@@ -178,6 +179,14 @@ settles it for the opponent's move and undo.
 
 **Promotion.** Swapping the pawn for a queen on the promotion square is not `out_of_sync`,
 even though the backend is already waiting for the opponent's move.
+
+**Piece menus** light one *empty* square per option, each in its own color: b, d, f on the
+first free rank of 4, 5, 3, 6, or any empty squares when the board is still full of pieces
+after a game. Any piece may be used, also one from the box. Confirming without placing one
+takes the first option. The piece goes back afterwards: setup or `out_of_sync` shows where.
+
+**The in-game menu** starts on "back", so a long press by accident can be undone by another
+one. Resign and new game ask once more, again starting on "back".
 
 **Menus during a game** answer `commit:false`, so a move in progress survives them.
 

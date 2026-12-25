@@ -83,6 +83,10 @@ type Session struct {
 type Menu struct {
 	Kind string `json:"kind"`
 	Idx  int    `json:"idx"`
+	// Squares shows option i on Squares[i]. They are empty when a piece menu opens.
+	Squares []protocol.Square `json:"squares"`
+	// Action is the option that a confirm menu asks about.
+	Action string `json:"action,omitempty"`
 }
 
 // Draft collects the menu choices for the next game.
@@ -137,7 +141,6 @@ func New() *State {
 	return &State{
 		Settings: protocol.Settings{Volume: 6, Brightness: 40},
 		Phase:    PhaseMenu,
-		Menu:     &Menu{Kind: menuMode},
 	}
 }
 

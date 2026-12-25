@@ -222,10 +222,12 @@ function clearBoard() {
   saveWorld(); render();
 }
 
-// Buttons with short press / long hold (0.7 s).
+const LONG_MS = 1000; // protocol §4.2: held for 1 s = "long"
+
+// Buttons with short press / long hold.
 function holdButton(el, onPress, onLong) {
   let t = null; let long = false;
-  const down = (e) => { e.preventDefault(); long = false; t = setTimeout(() => { long = true; onLong(); }, 700); };
+  const down = (e) => { e.preventDefault(); long = false; t = setTimeout(() => { long = true; onLong(); }, LONG_MS); };
   const up = () => { if (t === null) return; clearTimeout(t); t = null; if (!long) onPress(); };
   el.addEventListener('pointerdown', down);
   el.addEventListener('pointerup', up);
@@ -238,15 +240,34 @@ holdButton($('knobPress'), () => knob('press'), () => knob('long'));
 $('knobL').onclick = () => knob('rotate', -1);
 $('knobR').onclick = () => knob('rotate', 1);
 document.querySelector('.knob').addEventListener('wheel', (e) => { e.preventDefault(); knob('rotate', e.deltaY > 0 ? 1 : -1); }, { passive: false });
+let keyHold = null; // {timer} while Enter / space is down
 document.addEventListener('keydown', (e) => {
   if (document.activeElement?.matches('input:not([type=checkbox]), select, textarea')) return;
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    if (!e.repeat && !keyHold) {
+      keyHold = { timer: setTimeout(() => { keyHold.timer = null; clock('long'); }, LONG_MS) };
+    }
+    return;
+  }
+  if (!knobShown()) return;
   if (e.key === 'ArrowLeft') knob('rotate', -1);
   else if (e.key === 'ArrowRight') knob('rotate', 1);
   else if (e.key === 'ArrowDown') knob('press');
-  else if (e.key === 'Enter' || e.key === ' ') clock('press');
   else return;
   e.preventDefault();
 });
+
+document.addEventListener('keyup', (e) => {
+  if ((e.key !== 'Enter' && e.key !== ' ') || !keyHold) return;
+  e.preventDefault();
+  if (keyHold.timer) { clearTimeout(keyHold.timer); clock('press'); }
+  keyHold = null;
+});
+// The mock backend's menus still need the knob.
+const knobShown = () => cfg.showKnob || cfg.backend === 'mock';
+const renderKnob = () => { document.querySelector('.knob').hidden = !knobShown(); };
+renderKnob();
 
 $('btnHandToBox').onclick = () => { world.box.push(...world.hand); world.hand = []; world.sel = -1; saveWorld(); render(); };
 $('btnSetupAll').onclick = setupAll;
@@ -290,6 +311,7 @@ const bind = (id, key, type = 'number') => {
     if (backend) Object.assign(backend.config, mockConfig());
     transport.latencyMs = cfg.latencyMs;
     voice.tts = cfg.tts;
+    renderKnob();
   };
 };
 bind('cfgLatency', 'latencyMs');
@@ -299,6 +321,7 @@ bind('cfgVoiceChance', 'aiVoiceChance');
 bind('cfgVoiceFail', 'aiVoiceFail', 'checkbox');
 bind('cfgYourTurn', 'yourTurnAfterSync', 'checkbox');
 bind('cfgTts', 'tts', 'checkbox');
+bind('cfgKnob', 'showKnob', 'checkbox');
 bind('cfgBackend', 'backend', 'text');
 bind('cfgUrl', 'url', 'text');
 bind('cfgBoardId', 'boardId', 'text');
@@ -339,6 +362,7 @@ function addLog(e) {
 // ------------------------------------------------------------------ side panel: what is going on
 
 let option = null; // menu option under the cursor (system voice key)
+let menuKind = null; // 'piece' or 'button', from the instructions the backend says
 let complaint = null; // why the last confirm was not accepted
 let gameInfo = null; // {game, fen, san}
 function noteVoice(e) {
@@ -346,6 +370,8 @@ function noteVoice(e) {
   const keys = (e.response.voice || []).map((v) => v.sys).filter((k) => k?.startsWith('menu_'));
   const said = (e.response.voice || []).map((v) => v.sys);
   if (e.response.commit || said.length) complaint = said.find((k) => k === 'illegal_move' || k === 'not_finished') || null;
+  if (said.includes('pick_by_button') || said.includes('confirm_ask')) menuKind = 'button';
+  else if (said.includes('pick_by_piece')) menuKind = 'piece';
   if (e.response.state !== 'menu') option = null;
   else if (keys.length) option = keys.at(-1);
 }
@@ -377,13 +403,13 @@ function guidance() {
   const turn = g ? PIECE_NAMES[g.fen.split(' ')[1]] : '';
   switch (fw.frame.state) {
     case 'menu': {
-      if (option === 'menu_volume' || option === 'menu_brightness') {
-        return `選單「${voiceCatalog[option]}」：確認鍵進入，轉旋鈕調整（目前音量 ${fw.settings.volume}、亮度 ${fw.settings.brightness}）。`;
-      }
-      return `選單，目前選項「${voiceCatalog[option] || '…'}」：轉旋鈕換選項，按確認鍵選定。`;
+      const name = `選單，目前選項「${voiceCatalog[option] || '…'}」：`;
+      if (backend) return `${name}轉旋鈕換選項，按確認鍵選定。`;
+      return name + (menuKind === 'button' ? '按一下換下一個，長按選定。直接移動棋子就會關掉選單。'
+        : '把任何一顆棋子放到亮燈的格子換選項，按確認鍵選定，長按回上一層。');
     }
-    case 'setup': return '擺棋：綠燈要放棋子，紅燈要拿走。擺好後按確認鍵開始。';
-    case 'await_player': return `${complaint ? voiceCatalog[complaint] + ' ' : ''}輪到${turn}：移動棋子（吃子要先把對方的棋子拿起來），走完按確認鍵。按旋鈕開對局選單。`;
+    case 'setup': return '擺棋：綠燈要放棋子，紅燈要拿走。擺好後按確認鍵開始，長按回選單。';
+    case 'await_player': return `${complaint ? voiceCatalog[complaint] + ' ' : ''}輪到${turn}：移動棋子（吃子要先把對方的棋子拿起來），走完按確認鍵。長按確認鍵開對局選單（悔棋、提示、認輸）。`;
     case 'opponent_thinking': return '電腦思考中…';
     case 'await_opponent_sync': return '幫電腦走棋：把亮燈的棋子移到閃爍的格子。';
     case 'out_of_sync': return '照燈號擺回去：綠燈放棋子、紅燈拿走、橘燈移到閃爍的格子。全部擺好還沒過就按確認鍵。';
