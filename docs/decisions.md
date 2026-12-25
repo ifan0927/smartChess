@@ -12,13 +12,12 @@
   and AI character lines via LLM + TTS fetched from the backend.
 - Offline: every response carries the current `game` so the board can take over locally;
   an offline game is not merged back mid-game in v1.
-- Square size 40 mm; skip the breadboard experiment and test on the first sensor strip PCB (2026-12-25).
 
 ## Open
 - [ ] Firmware framework (Arduino / ESP-IDF / PlatformIO / other)
 - [ ] Offline engine + rules library on the ESP32
 - [ ] Backend layout / HTTP framework, deploy tooling
-- [ ] Magnet, panel thickness, DRV5033 AJ vs FA (after testing the first sensor strip)
-- [ ] Sensor strip v0.1 (`hardware/sensor-strip/`), pending review:
+- [ ] Square size, magnet, panel thickness, DRV5033 AJ vs FA (after phase 1 experiments)
+- [ ] Sensor strip v0.1 (`hardware/sensor-strip/`), proposed, pending owner review: 40 mm squares,
   one MCP23017 per 8-cell strip (addresses 0x20-0x27, GPA7/GPB7 unused because they are output only),
   8-pin daisy chain, FA in cells 1-4 and AJ in cells 5-8 so the first strip settles the FA/AJ question
