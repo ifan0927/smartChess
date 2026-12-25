@@ -289,7 +289,10 @@ for layer in (F, B):
     z.SetNet(net("GND"))
     o = z.Outline()
     o.NewOutline()
-    for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+    # Inset from the board edge: KiCad's DRC does not flag a pour whose edge
+    # exactly coincides with the outline, so do not rely on it here.
+    m = 0.5
+    for x, y in ((x0 + m, y0 + m), (x1 - m, y0 + m), (x1 - m, y1 - m), (x0 + m, y1 - m)):
         o.Append(mm(x + OX), mm(y + OY))
     z.SetLocalClearance(mm(0.25))
     z.SetMinThickness(mm(0.25))
@@ -318,6 +321,10 @@ for i, n in enumerate(["5V", "5V", "GND", "LED", "GND", "SCL", "SDA", "3V3"]):
 text("smartChess sensor strip v0.1 - fit connectors on THIS side", 80, 2.0, 1.2, k.B_SilkS)
 text("Check 5V / 3V3 / GND for shorts before power-up", 220, 2.0, 1.2, k.B_SilkS)
 
+board.BuildConnectivity()
+k.SaveBoard(out, board)
+# Reload before filling so that the saved project rules apply to the pour.
+board = k.LoadBoard(out)
 board.BuildConnectivity()
 k.ZONE_FILLER(board).Fill(board.Zones())
 k.SaveBoard(out, board)
