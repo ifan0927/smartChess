@@ -1,6 +1,6 @@
-// In-browser mock of the Go backend (protocol v1, docs/protocol/README.md).
-// It is a throwaway stand-in so the protocol can be walked end to end before the real
-// backend exists. Behaviour that the spec leaves open is marked "MOCK CHOICE".
+// In-browser mock of the Go backend (protocol v1, docs/protocol/README.md), for working on
+// the simulator without running Go. The reference implementation is backend/; the mock is
+// simpler and does not follow every rule. Its own choices are marked "MOCK CHOICE".
 
 import { Chess } from '../../vendor/chess.js';
 import {
@@ -71,11 +71,17 @@ export class MockBackend {
 
   hello(body) {
     if (body.proto !== 1) return err(426, 'proto_unsupported', `proto ${body.proto} not supported`);
+    const resync = body.reason === 'resync' && this.db.session;
     this.db.session = { bootId: body.boot_id, lastSeq: 0, lastResp: null };
     const occ = occFromHex(body.occ);
     this.#lastOcc = occ;
     const ui = this.db.ui;
     ui.thinking = null; // engine work is lost on restart; enterTurn() restarts it
+    if (resync) {
+      const resp = this.#handle(occ, [], null);
+      resp.settings = { ...this.db.settings };
+      return ok(resp);
+    }
     const g = this.db.game;
     let resp;
     if (g && !g.over) {
@@ -106,6 +112,14 @@ export class MockBackend {
     const waitMs = Math.max(0, v.readyAt - this.now());
     if (this.config.aiVoiceFail || waitMs > 10000) return { status: 204, waitMs: Math.min(waitMs, 10000) };
     return { status: 200, text: v.text, waitMs };
+  }
+
+  /** Same shape as GET /v1/debug/game of the Go backend. */
+  debugGame() {
+    const g = this.db.game;
+    if (!g) return { game: null };
+    const chess = this.#position();
+    return { game: { ...g, result: g.over || '' }, fen: chess.fen(), san: chess.history() };
   }
 
   // ---------------------------------------------------------------- dispatch

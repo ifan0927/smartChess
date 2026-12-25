@@ -20,5 +20,6 @@ and voice live in a Go backend on Cloud Run, with state in Firestore.
 
 ## Status
 
-Skeleton only. Framework choices are still open, see `docs/decisions.md`.
+First playable version: Go backend + browser board simulator (`cd backend && go run ./cmd/server -dev`).
+No firmware, AI voice or deployment yet. Open choices: `docs/decisions.md`.
 Target: playable minimum version before 2027-02-06.

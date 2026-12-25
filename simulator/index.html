@@ -13,7 +13,7 @@
     <div class="spacer"></div>
     <button id="btnPower">關機</button>
     <button id="btnReboot" title="新的 boot_id，seq 從 1 開始，重送 /hello">重開機</button>
-    <button id="btnReset" class="danger" title="清除 localStorage：棋子位置、mock 後端的棋局">全部重設</button>
+    <button id="btnReset" class="danger" title="清除 localStorage：棋子位置、棋局">全部重設</button>
   </header>
 
   <main>
@@ -26,6 +26,7 @@
         <span>待送 input <b id="stInputs">-</b></span>
       </div>
 
+      <div id="guidance"></div>
       <div id="boardWrap">
         <div id="board" aria-label="棋盤"></div>
         <div id="ranksLeft"></div>
@@ -49,7 +50,7 @@
 
       <div id="trays">
         <div class="tray">
-          <div class="label">手上 <small>點棋盤上的棋子 = 拿起；點空格 = 放下選中的棋子</small></div>
+          <div class="label">手上 <small>拖曳棋子就能走棋和吃子；也可以點棋子拿起、點空格放下</small></div>
           <div id="hand" class="pieces"></div>
           <button id="btnHandToBox">手上的棋子收進盒子</button>
         </div>
@@ -57,7 +58,8 @@
           <div class="label">盒子（棋盤外） <small>點一下拿到手上</small></div>
           <div id="box" class="pieces"></div>
         </div>
-        <div class="row">
+        <div class="row wrap">
+          <button id="btnArrange" title="幫電腦走棋、悔棋後擺回去、走錯時放回原位">照棋局擺好</button>
           <button id="btnSetupAll" title="把所有棋子放回開局位置（會產生一連串 lift/place）">一鍵擺好開局</button>
           <button id="btnClear">清空棋盤</button>
         </div>
@@ -65,6 +67,11 @@
     </section>
 
     <section id="right">
+      <div id="gamePanel">
+        <div id="gameInfo"></div>
+        <div id="moves"></div>
+      </div>
+
       <details open>
         <summary>協定紀錄 <span id="logCount"></span></summary>
         <div class="row">
@@ -87,7 +94,7 @@
           <button data-fault="426">426</button>
           <button data-fault="stale_seq">409 stale_seq</button>
           <label><input type="checkbox" id="netDown"> 斷網</label>
-          <button id="btnReconnect" title="規格沒寫怎麼從離線回來；這裡先手動重新 /hello">重新連線</button>
+          <button id="btnReconnect" title="馬上重新 /hello（離線時每 15 秒也會自動試）">重新連線</button>
         </div>
         <div class="muted">排隊中：<span id="faultQueue">無</span></div>
       </details>

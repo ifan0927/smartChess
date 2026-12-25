@@ -12,6 +12,7 @@ const TIMEOUT_MS = 10000;
 const VOICE_TIMEOUT_MS = 12000;
 const WAITING_EFFECT_MS = 500;
 const OFFLINE_AFTER_MS = 30000;
+const RECONNECT_MS = 15000; // no local engine here, so keep trying to get back online
 const EVENT_BUFFER = 128;
 const BACKOFF = [1000, 2000, 4000, 8000];
 
@@ -73,13 +74,16 @@ export class Firmware {
     this.inFlight = null; // {path, since, attempt}
     this.dirty = false;
     this.needHello = true;
+    this.helloReason = 'boot'; // 'resync' once a /hello of this boot succeeded
     this.status = 'online'; // online | offline | halted
     this.effect = 'boot'; // local overlay: boot | waiting | connecting | offline | error | null
     this.frame = { state: null, leds: [], anim: null, game: null };
     this.lastResponse = null;
     this.settings = { volume: 6, brightness: 40 };
     this.failingSince = null;
+    this.wasOffline = false;
     clearTimeout(this.pollTimer);
+    clearTimeout(this.reconnectTimer);
     this.pollTimer = null;
     this.animTimer = null;
     this.voice.stop();
@@ -91,6 +95,7 @@ export class Firmware {
     this.gen = (this.gen || 0) + 1;
     this.powered = false;
     clearTimeout(this.pollTimer);
+    clearTimeout(this.reconnectTimer);
     this.voice.stop();
     this.effect = 'off';
     this.frame = { state: null, leds: [], anim: null, game: null };
@@ -99,7 +104,7 @@ export class Firmware {
 
   /** User input: {src, event, delta?}. Rotations queued behind a rotation are summed. */
   input(inp) {
-    if (!this.powered) return;
+    if (!this.powered || this.status !== 'online') return; // a stale press must not fire later
     const last = this.inputs[this.inputs.length - 1];
     if (inp.event === 'rotate' && last && last.event === 'rotate') {
       last.delta += inp.delta;
@@ -118,6 +123,7 @@ export class Firmware {
     if (this.needHello) {
       this.#send('/v1/hello', {
         proto: 1, fw: FW_VERSION, voice_pack: VOICE_PACK, boot_id: this.bootId, occ: occToHex(this.occ),
+        reason: this.helloReason,
       }, []);
       return;
     }
@@ -136,13 +142,14 @@ export class Firmware {
     this.#send('/v1/report', body, this.events.map((e) => e.id));
   }
 
-  /** Manual "reconnect" after offline (the spec does not say how to come back yet). */
+  /** Back online with a resync /hello: automatic while offline, or the button. */
   reconnect() {
-    if (!this.powered) return;
+    if (!this.powered || this.inFlight) return;
+    clearTimeout(this.reconnectTimer);
     this.status = 'online';
     this.needHello = true;
     this.failingSince = null;
-    this.effect = null;
+    this.effect = 'connecting';
     this.pump();
   }
 
@@ -172,8 +179,13 @@ export class Firmware {
 
       if (res && res.status === 200) {
         this.failingSince = null;
+        this.wasOffline = false;
         this.effect = null;
-        if (path === '/v1/hello') this.needHello = false;
+        if (path === '/v1/hello') {
+          this.needHello = false;
+          this.helloReason = 'resync';
+          if (this.events.length) this.dirty = true; // the backend may have missed them
+        }
         this.#apply(res.body, eventIds);
         break;
       }
@@ -193,10 +205,13 @@ export class Firmware {
       }
       // 5xx / timeout / network: retry the identical body.
       this.failingSince ??= started;
-      if (performance.now() - this.failingSince >= OFFLINE_AFTER_MS) {
+      if (this.wasOffline || performance.now() - this.failingSince >= OFFLINE_AFTER_MS) {
         this.status = 'offline';
         this.effect = 'offline';
-        this.voice.playLocal('offline_mode');
+        this.inputs = [];
+        if (!this.wasOffline) this.voice.playLocal('offline_mode');
+        this.wasOffline = true;
+        this.reconnectTimer = setTimeout(() => { if (gen === this.gen) this.reconnect(); }, RECONNECT_MS);
         break;
       }
       this.effect = 'connecting';

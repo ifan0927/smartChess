@@ -15,6 +15,10 @@ Design source of truth lives outside the repo (project plan); repo-level decisio
 - Prefer the smallest playable version over extra features.
 - Branch + PR for every change; the owner reviews and merges.
 
+## Checks
+- Backend: `cd backend && go vet ./... && go test ./...` (validates against `docs/protocol/schema`)
+- Simulator: `cd simulator && npm test`
+
 ## Conventions
 - Code comments and commit messages in English.
 - Discussion with the owner in Traditional Chinese. The owner is a backend engineer

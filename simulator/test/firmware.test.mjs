@@ -98,3 +98,39 @@ test('409 stale_seq triggers a new /hello', async () => {
   await idle(fw);
   assert.deepEqual(log.map((e) => e.path), ['/v1/hello', '/v1/report', '/v1/hello']);
 });
+
+test('a resync /hello says so and stays on the current screen', async () => {
+  const { fw, log, transport } = setup();
+  fw.boot();
+  await idle(fw);
+  fw.input({ src: 'knob', event: 'press' }); // vs_ai -> level menu
+  await idle(fw);
+  transport.faults.push('stale_seq');
+  fw.input({ src: 'knob', event: 'rotate', delta: 1 });
+  await wait(50);
+  await idle(fw);
+  const hellos = log.filter((e) => e.path === '/v1/hello');
+  assert.deepEqual(hellos.map((e) => e.request.reason), ['boot', 'resync']);
+  assert.equal(fw.frame.state, 'menu');
+  assert.equal(fw.frame.leds.length, 3, 'still the level menu');
+  assert.equal(hellos[1].response.voice, undefined, 'no greeting');
+});
+
+test('events from an offline spell are reported after the resync; presses are ignored', async () => {
+  const { fw, log } = setup();
+  fw.boot();
+  await idle(fw);
+  fw.status = 'offline';
+  fw.sensor('a2', false);
+  await wait(120);
+  fw.input({ src: 'clock', event: 'press' });
+  assert.equal(fw.events.length, 1);
+  assert.equal(fw.inputs.length, 0);
+  fw.reconnect();
+  await wait(60);
+  await idle(fw);
+  const last = log.at(-1);
+  assert.equal(last.path, '/v1/report');
+  assert.deepEqual(last.request.events.map((e) => e.sq), ['a2']);
+  assert.equal(fw.events.length, 0, 'committed by the menu');
+});

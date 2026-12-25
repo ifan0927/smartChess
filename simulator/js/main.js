@@ -8,16 +8,22 @@ import { SQUARES, FILES, startPieces } from './occ.js';
 
 const $ = (id) => document.getElementById(id);
 const GLYPH = { K: '♚', Q: '♛', R: '♜', B: '♝', N: '♞', P: '♟' };
+const PIECE_NAMES = { w: '白方', b: '黑方' };
 const LS = { world: 'sc.world', db: 'sc.mockdb', cfg: 'sc.cfg', token: 'sc.token' };
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const save = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 
 // ------------------------------------------------------------------ config & world
 
+const newBoardId = () => 'sim-' + Math.random().toString(16).slice(2, 8);
+
+// Served by `go run ./cmd/server -dev`: talk to that backend unless told otherwise.
+const devBackend = await fetch('dev-backend.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
 const cfg = {
-  backend: 'mock', url: 'http://localhost:8080', boardId: 'sim-' + Math.random().toString(16).slice(2, 6), tts: true,
-  latencyMs: 120, ...DEFAULT_CONFIG, ...load(LS.cfg, {}),
+  backend: devBackend ? 'http' : 'mock', url: devBackend ? location.origin : 'http://localhost:8080',
+  boardId: newBoardId(), tts: true, latencyMs: devBackend ? 0 : 120, ...DEFAULT_CONFIG, ...load(LS.cfg, {}),
 };
+if (devBackend && localStorage.getItem(LS.token) === null) localStorage.setItem(LS.token, devBackend.token);
 const saveCfg = () => save(LS.cfg, cfg);
 saveCfg();
 
@@ -44,7 +50,7 @@ let transport = null;
 function makeTransport() {
   if (cfg.backend === 'http') {
     backend = null;
-    transport = new HttpTransport({ baseUrl: cfg.url, token: localStorage.getItem(LS.token) || '', boardId: cfg.boardId });
+    transport = new HttpTransport({ baseUrl: cfg.url, token: localStorage.getItem(LS.token) || '', boardId: cfg.boardId, latencyMs: cfg.latencyMs });
     $('backendBadge').textContent = `真實後端 ${cfg.url} · ${cfg.boardId}`;
   } else {
     backend = new MockBackend({ db: load(LS.db, null), config: mockConfig() });
@@ -115,6 +121,101 @@ function setupAll() {
   saveWorld(); render();
 }
 
+/**
+ * Put the real pieces where the backend's game has them: makes the opponent's move,
+ * restores the board after an undo or takes back a wrong move. The pieces are lifted
+ * first and placed after the debounce time, like a careful player would.
+ */
+let arranging = false;
+async function arrangeLikeGame() {
+  if (arranging) return;
+  if (fw.frame.state === 'setup') { setupAll(); return; }
+  const fen = fw.frame.game?.fen;
+  if (!fen) { flash('目前沒有進行中的棋局'); return; }
+  arranging = true;
+  try {
+    const want = piecesFromFen(fen);
+    const lit = new Set(fw.frame.state === 'menu' ? [] : (fw.frame.leds || []).map((l) => l.sq));
+    const change = SQUARES.filter((sq) => world.pieces[sq] !== want[sq] || (world.pieces[sq] && lit.has(sq)));
+    const lifted = change.filter((sq) => world.pieces[sq]);
+    const pool = [...world.hand, ...lifted.map((sq) => world.pieces[sq]), ...world.box];
+    world.hand = []; world.sel = -1; world.box = pool;
+    for (const sq of lifted) { delete world.pieces[sq]; fw.sensor(sq, false); }
+    render();
+    await new Promise((r) => setTimeout(r, 200));
+    for (const sq of change) {
+      if (!want[sq] || world.pieces[sq]) continue;
+      const i = world.box.indexOf(want[sq]);
+      if (i < 0) { flash(`盒子裡沒有 ${GLYPH[want[sq][1]]}`); continue; }
+      world.pieces[sq] = world.box.splice(i, 1)[0];
+      fw.sensor(sq, true);
+    }
+  } finally {
+    arranging = false;
+    saveWorld(); render();
+  }
+}
+
+function piecesFromFen(fen) {
+  const out = {};
+  fen.split(' ')[0].split('/').forEach((row, i) => {
+    let f = 0;
+    for (const ch of row) {
+      if (/\d/.test(ch)) { f += Number(ch); continue; }
+      out[FILES[f] + (8 - i)] = (ch === ch.toUpperCase() ? 'w' : 'b') + ch.toUpperCase();
+      f++;
+    }
+  });
+  return out;
+}
+
+// Drag and drop: dropping on an occupied square captures (the victim goes to the hand).
+let drag = null; // {sq, x, y, piece?, ghost?}
+let suppressClick = false;
+function dragStart(e, sq) {
+  suppressClick = false;
+  if (e.button === 0 && world.pieces[sq]) drag = { sq, x: e.clientX, y: e.clientY, id: e.pointerId };
+}
+document.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  if (!drag.ghost) {
+    if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 8 || !world.pieces[drag.sq]) return;
+    drag.piece = world.pieces[drag.sq];
+    clickSquare(drag.sq); // lift
+    drag.ghost = document.createElement('span');
+    drag.ghost.className = 'ghost piece ' + drag.piece[0];
+    drag.ghost.textContent = GLYPH[drag.piece[1]];
+    document.body.appendChild(drag.ghost);
+  }
+  drag.ghost.style.left = e.clientX + 'px';
+  drag.ghost.style.top = e.clientY + 'px';
+});
+function dragEnd(e) {
+  if (!drag || e.pointerId !== drag.id) return;
+  const d = drag;
+  drag = null;
+  if (!d.ghost) return; // a plain click
+  d.ghost.remove();
+  suppressClick = true;
+  setTimeout(() => { suppressClick = false; }, 50);
+  const to = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('.sq')?.title;
+  if (e.type === 'pointercancel' || !to) return; // stays in the hand
+  const drop = () => {
+    const i = world.hand.lastIndexOf(d.piece);
+    if (i < 0 || world.pieces[to]) return;
+    world.sel = i;
+    clickSquare(to);
+  };
+  if (world.pieces[to]) {
+    clickSquare(to); // take the victim off first
+    setTimeout(drop, 150); // longer than the debounce time, or the sensor misses it
+  } else {
+    drop();
+  }
+}
+document.addEventListener('pointerup', dragEnd);
+document.addEventListener('pointercancel', dragEnd);
+
 function clearBoard() {
   for (const [sq, p] of Object.entries(world.pieces)) { world.box.push(p); fw.sensor(sq, false); }
   world.pieces = {};
@@ -138,7 +239,7 @@ $('knobL').onclick = () => knob('rotate', -1);
 $('knobR').onclick = () => knob('rotate', 1);
 document.querySelector('.knob').addEventListener('wheel', (e) => { e.preventDefault(); knob('rotate', e.deltaY > 0 ? 1 : -1); }, { passive: false });
 document.addEventListener('keydown', (e) => {
-  if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName)) return;
+  if (document.activeElement?.matches('input:not([type=checkbox]), select, textarea')) return;
   if (e.key === 'ArrowLeft') knob('rotate', -1);
   else if (e.key === 'ArrowRight') knob('rotate', 1);
   else if (e.key === 'ArrowDown') knob('press');
@@ -149,6 +250,7 @@ document.addEventListener('keydown', (e) => {
 
 $('btnHandToBox').onclick = () => { world.box.push(...world.hand); world.hand = []; world.sel = -1; saveWorld(); render(); };
 $('btnSetupAll').onclick = setupAll;
+$('btnArrange').onclick = arrangeLikeGame;
 $('btnClear').onclick = clearBoard;
 $('btnReboot').onclick = () => { fw.primeSensors(Object.keys(world.pieces)); fw.boot(); };
 $('btnPower').onclick = () => {
@@ -157,6 +259,7 @@ $('btnPower').onclick = () => {
 $('btnReset').onclick = () => {
   if (!confirmReset()) return;
   for (const k of [LS.world, LS.db]) localStorage.removeItem(k);
+  if (devBackend && cfg.boardId.startsWith('sim-')) { cfg.boardId = newBoardId(); saveCfg(); } // forget the game there too
   location.reload();
 };
 function confirmReset() {
@@ -170,12 +273,11 @@ function confirmReset() {
 // Faults
 document.querySelectorAll('[data-fault]').forEach((b) => {
   b.onclick = () => {
-    if (!transport.faults) return flash('故障注入只在 mock 後端可用');
     transport.faults.push(b.dataset.fault);
     renderFaults();
   };
 });
-$('netDown').onchange = (e) => { if (transport.faults) transport.networkDown = e.target.checked; };
+$('netDown').onchange = (e) => { transport.networkDown = e.target.checked; };
 $('btnReconnect').onclick = () => fw.reconnect();
 
 // Settings
@@ -186,7 +288,7 @@ const bind = (id, key, type = 'number') => {
     cfg[key] = type === 'checkbox' ? el.checked : type === 'number' ? Number(el.value) : el.value;
     saveCfg();
     if (backend) Object.assign(backend.config, mockConfig());
-    if (transport.latencyMs !== undefined) transport.latencyMs = cfg.latencyMs;
+    transport.latencyMs = cfg.latencyMs;
     voice.tts = cfg.tts;
   };
 };
@@ -204,6 +306,7 @@ $('cfgToken').value = localStorage.getItem(LS.token) || '';
 $('btnApplyTarget').onclick = () => {
   localStorage.setItem(LS.token, $('cfgToken').value);
   makeTransport();
+  transport.networkDown = $('netDown').checked;
   fw.transport = transport;
   fw.primeSensors(Object.keys(world.pieces));
   fw.boot();
@@ -229,6 +332,80 @@ function addLog(e) {
   logEntries.unshift(entry);
   if (logEntries.length > 500) logEntries.pop();
   renderLog();
+  noteVoice(e);
+  if (e.status === 200) refreshGame();
+}
+
+// ------------------------------------------------------------------ side panel: what is going on
+
+let option = null; // menu option under the cursor (system voice key)
+let complaint = null; // why the last confirm was not accepted
+let gameInfo = null; // {game, fen, san}
+function noteVoice(e) {
+  if (e.status !== 200) return;
+  const keys = (e.response.voice || []).map((v) => v.sys).filter((k) => k?.startsWith('menu_'));
+  const said = (e.response.voice || []).map((v) => v.sys);
+  if (e.response.commit || said.length) complaint = said.find((k) => k === 'illegal_move' || k === 'not_finished') || null;
+  if (e.response.state !== 'menu') option = null;
+  else if (keys.length) option = keys.at(-1);
+}
+
+let refreshing = false; let refreshAgain = false;
+async function refreshGame() {
+  if (refreshing) { refreshAgain = true; return; }
+  refreshing = true;
+  do {
+    refreshAgain = false;
+    gameInfo = await transport.debugGame();
+  } while (refreshAgain);
+  refreshing = false;
+  renderGame();
+}
+
+const MODES = { vs_ai: '跟電腦下', two_player: '雙人對下', grandparent: '阿公阿嬤模式' };
+const LEVELS = ['簡單', '普通', '困難'];
+const REASONS = {
+  checkmate: '將死', stalemate: '逼和', insufficient_material: '子力不足', threefold_repetition: '同一局面出現三次',
+  fifty_moves: '五十步沒有吃子或動兵', resigned: '認輸',
+};
+
+function guidance() {
+  if (!fw.powered) return '棋盤關機中。';
+  if (fw.status === 'offline') return '連不上後端，每 15 秒會自動再試一次。';
+  if (fw.status === 'halted') return '後端拒絕連線（token 或協定版本不對）。';
+  const g = fw.frame.game;
+  const turn = g ? PIECE_NAMES[g.fen.split(' ')[1]] : '';
+  switch (fw.frame.state) {
+    case 'menu': {
+      if (option === 'menu_volume' || option === 'menu_brightness') {
+        return `選單「${voiceCatalog[option]}」：確認鍵進入，轉旋鈕調整（目前音量 ${fw.settings.volume}、亮度 ${fw.settings.brightness}）。`;
+      }
+      return `選單，目前選項「${voiceCatalog[option] || '…'}」：轉旋鈕換選項，按確認鍵選定。`;
+    }
+    case 'setup': return '擺棋：綠燈要放棋子，紅燈要拿走。擺好後按確認鍵開始。';
+    case 'await_player': return `${complaint ? voiceCatalog[complaint] + ' ' : ''}輪到${turn}：移動棋子（吃子要先把對方的棋子拿起來），走完按確認鍵。按旋鈕開對局選單。`;
+    case 'opponent_thinking': return '電腦思考中…';
+    case 'await_opponent_sync': return '幫電腦走棋：把亮燈的棋子移到閃爍的格子。';
+    case 'out_of_sync': return '照燈號擺回去：綠燈放棋子、紅燈拿走、橘燈移到閃爍的格子。全部擺好還沒過就按確認鍵。';
+    case 'game_over': return '這盤結束了，按確認鍵回選單。';
+    default: return '連線中…';
+  }
+}
+
+function renderGame() {
+  const el = $('gameInfo');
+  const g = gameInfo?.game;
+  if (!g) { el.innerHTML = '<span class="muted">還沒有棋局</span>'; $('moves').innerHTML = ''; return; }
+  const mode = MODES[g.mode] + (g.mode === 'vs_ai' ? `（${LEVELS[g.level]}，你下${g.side === 'w' ? '白' : '黑'}棋）` : g.mode === 'grandparent' ? `（輔助${PIECE_NAMES[g.side]}）` : '');
+  let status = `輪到${PIECE_NAMES[gameInfo.fen.split(' ')[1]]}`;
+  if (g.result) {
+    const why = REASONS[g.reason] || '';
+    status = g.loser ? `${PIECE_NAMES[g.loser === 'w' ? 'b' : 'w']}獲勝（${why}）` : g.result === 'draw' ? `和棋（${why}）` : '結束';
+  }
+  el.textContent = `${mode} · ${status}`;
+  const san = gameInfo.san || [];
+  $('moves').innerHTML = san.map((m, i) => (i % 2 ? '' : `<span class="no">${i / 2 + 1}.</span>`) + `<span>${esc(m)}</span>`).join(' ');
+  $('moves').scrollTop = $('moves').scrollHeight;
 }
 
 // ------------------------------------------------------------------ rendering
@@ -243,7 +420,8 @@ function buildBoard() {
       el.className = 'sq ' + ((f + r) % 2 === 0 ? 'light' : 'dark');
       el.innerHTML = `<div class="led"></div><span class="piece"></span>${r === 1 ? `<span class="coord f">${FILES[f]}</span>` : ''}${f === 0 ? `<span class="coord r">${r}</span>` : ''}`;
       el.title = sq;
-      el.onclick = () => clickSquare(sq);
+      el.onclick = () => { if (!suppressClick) clickSquare(sq); };
+      el.addEventListener('pointerdown', (e) => dragStart(e, sq));
       board.appendChild(el);
       squareEls[sq] = el;
     }
@@ -306,6 +484,7 @@ function render() {
     s.onclick = () => { world.hand.push(world.box.splice(Number(s.dataset.i), 1)[0]); world.sel = world.hand.length - 1; saveWorld(); render(); };
   });
 
+  $('guidance').textContent = guidance();
   $('stState').textContent = fw.frame.state || '-';
   const conn = !fw.powered ? '關機' : fw.status === 'offline' ? '離線（模擬器沒有本機引擎）' : fw.status === 'halted' ? '停止（需要大人）'
     : fw.inFlight ? `請求中 ${fw.inFlight.path}${fw.inFlight.attempt > 1 ? ` 重試 #${fw.inFlight.attempt - 1}` : ''}` : '待命';

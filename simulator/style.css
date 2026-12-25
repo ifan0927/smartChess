@@ -93,3 +93,13 @@ summary { cursor: pointer; font-weight: bold; }
 #log li:not(.open) pre { display: none; }
 #voiceHistory { font-size: 12px; padding-left: 18px; max-height: 200px; overflow: auto; }
 #gameJson { font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+
+#guidance { margin-bottom: 8px; padding: 6px 10px; background: var(--panel); border-left: 3px solid var(--accent); border-radius: 4px; max-width: calc(var(--sq) * 8 + 40px); min-height: 34px; }
+#gamePanel { background: var(--panel); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
+#gameInfo { font-weight: bold; }
+#moves { margin-top: 6px; max-height: 90px; overflow: auto; line-height: 1.7; }
+#moves .no { color: var(--muted); margin-left: 6px; }
+#board { touch-action: none; }
+.ghost { position: fixed; transform: translate(-50%, -50%); font-size: calc(var(--sq) * .8); line-height: 1; pointer-events: none; z-index: 10; }
+.ghost.w { color: #fff; text-shadow: 0 0 2px #000, 0 0 1px #000; }
+.ghost.b { color: #111; text-shadow: 0 0 2px #fff8; }
