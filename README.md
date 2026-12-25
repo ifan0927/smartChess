@@ -13,6 +13,7 @@ and voice live in a Go backend on Cloud Run, with state in Firestore.
 | Path | What |
 |---|---|
 | `firmware/` | Board firmware (ESP32-S3; ESP32-C3 for early experiments) |
+| `hardware/` | PCB designs (KiCad), fabrication files, bring-up notes |
 | `backend/` | Go backend: rules, board-state tracking, engines, voice |
 | `simulator/` | Browser board simulator with an in-browser mock backend (no build step) |
 | `docs/protocol/` | Board <-> backend protocol (single source of truth) |
