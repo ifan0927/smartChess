@@ -1,0 +1,175 @@
+// Command server is the smart chessboard backend.
+//
+//	go run ./cmd/server -dev
+//
+// serves the API and the board simulator on http://localhost:8080/simulator/.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/ifan0927/smartchess/backend/internal/engine"
+	"github.com/ifan0927/smartchess/backend/internal/game"
+	"github.com/ifan0927/smartchess/backend/internal/httpapi"
+	"github.com/ifan0927/smartchess/backend/internal/store"
+)
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("server stopped", "err", err)
+		os.Exit(1)
+	}
+}
+
+func env(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func run() error {
+	dev := flag.Bool("dev", false, "local development: serve the simulator, accept token \"dev\" for sim-* boards")
+	addr := flag.String("addr", "", "listen address (default localhost:8080 with -dev, otherwise :$PORT)")
+	data := flag.String("data", env("DATA_DIR", ".data"), "directory for board states, or \"memory\"")
+	enginePath := flag.String("engine", env("ENGINE", "auto"), "auto, builtin, or the path of a Stockfish binary")
+	aiDelay := flag.Duration("ai-delay", 0, "minimum thinking time of the opponent, e.g. 3s, to try the waiting screens")
+	repo := flag.String("repo", "..", "repository root, for the simulator files (-dev only)")
+	flag.Parse()
+
+	if *dev {
+		slog.SetLogLoggerLevel(slog.LevelDebug)
+	}
+	if *addr == "" {
+		*addr = ":" + env("PORT", "8080")
+		if *dev {
+			*addr = "localhost:" + env("PORT", "8080")
+		}
+	}
+
+	auth, err := authenticator(*dev, os.Getenv("BOARD_TOKENS"))
+	if err != nil {
+		return err
+	}
+	var st store.Store = store.NewMemory()
+	if *data != "memory" {
+		if st, err = store.NewFile(*data); err != nil {
+			return err
+		}
+	}
+	set, closeEngine, err := engines(*enginePath)
+	if err != nil {
+		return err
+	}
+	defer closeEngine()
+	if *aiDelay > 0 {
+		for i, o := range set.Levels {
+			set.Levels[i] = engine.Delayed{Opponent: o, Min: *aiDelay}
+		}
+	}
+
+	api := &httpapi.Server{
+		Machine: &game.Machine{
+			Thinker: &engine.Thinker{Set: set, Wait: 450 * time.Millisecond},
+			PollMS:  500,
+			Now:     time.Now,
+		},
+		Store: st, Auth: auth, Dev: *dev,
+		Origins: strings.FieldsFunc(os.Getenv("CORS_ORIGINS"), func(r rune) bool { return r == ',' || r == ' ' }),
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/", api.Handler())
+	if *dev {
+		serveSimulator(mux, *repo)
+		slog.Info("simulator", "url", "http://"+*addr+"/simulator/")
+	}
+
+	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(c)
+	}()
+	slog.Info("listening", "addr", *addr, "data", *data)
+	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+// authenticator parses BOARD_TOKENS ("board:token,board:token"). Without it only -dev
+// starts, so a deployment can't be left open by accident.
+func authenticator(dev bool, spec string) (httpapi.Authenticator, error) {
+	if spec == "" {
+		if dev {
+			return httpapi.DevToken("dev"), nil
+		}
+		return nil, errors.New("BOARD_TOKENS is not set (use -dev for local development)")
+	}
+	tokens := httpapi.StaticTokens{}
+	for i, p := range strings.Split(spec, ",") {
+		board, token, ok := strings.Cut(strings.TrimSpace(p), ":")
+		if !ok || board == "" || token == "" {
+			return nil, fmt.Errorf("BOARD_TOKENS: entry %d is not board:token", i+1)
+		}
+		tokens[board] = token
+	}
+	return tokens, nil
+}
+
+func engines(path string) (engine.Set, func(), error) {
+	switch path {
+	case "builtin":
+		return engine.BuiltinSet(), func() {}, nil
+	case "auto":
+		path = ""
+		for _, c := range []string{"stockfish", "/usr/games/stockfish", "/opt/homebrew/bin/stockfish"} {
+			if p, err := exec.LookPath(c); err == nil {
+				path = p
+				break
+			}
+		}
+		if path == "" {
+			slog.Info("Stockfish not found, using the built-in engine")
+			return engine.BuiltinSet(), func() {}, nil
+		}
+	default:
+		if _, err := exec.LookPath(path); err != nil {
+			return engine.Set{}, nil, err
+		}
+	}
+	slog.Info("using Stockfish", "path", path)
+	u := &engine.UCI{Path: path}
+	return engine.StockfishSet(u), u.Close, nil
+}
+
+func serveSimulator(mux *http.ServeMux, repo string) {
+	for _, dir := range []string{"simulator", "docs/protocol"} {
+		files := http.StripPrefix("/"+dir+"/", http.FileServer(http.Dir(filepath.Join(repo, dir))))
+		mux.HandleFunc("GET /"+dir+"/", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-cache") // always pick up edits
+			files.ServeHTTP(w, r)
+		})
+	}
+	// Tells the simulator that it is served by a real backend.
+	mux.HandleFunc("GET /simulator/dev-backend.json", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"token":"dev"}` + "\n"))
+	})
+	mux.Handle("GET /{$}", http.RedirectHandler("/simulator/", http.StatusFound))
+}

@@ -13,11 +13,16 @@
 - Offline: every response carries the current `game` so the board can take over locally;
   an offline game is not merged back mid-game in v1.
 - Square size 40 mm; skip the breadboard experiment and test on the first sensor strip PCB (2026-12-25).
+- Backend (2026-12-25, proposed with the first version): standard library `net/http`, no
+  framework; `notnil/chess` for the rules; storage behind an interface (local JSON files now,
+  Firestore later). The state is loaded and saved on every request.
+- Draws by threefold repetition and the fifty-move rule end the game automatically.
+- Opponent: Stockfish when installed, otherwise a small built-in engine (also the fallback).
 
 ## Open
 - [ ] Firmware framework (Arduino / ESP-IDF / PlatformIO / other)
 - [ ] Offline engine + rules library on the ESP32
-- [ ] Backend layout / HTTP framework, deploy tooling
+- [ ] Deploy tooling (Cloud Run, Firestore store), Maia
 - [ ] Magnet, panel thickness, DRV5033 AJ vs FA (after testing the first sensor strip)
 - [ ] Sensor strip v0.2 (`hardware/sensor-strip/`), pending review:
   one MCP23017 per 8-cell strip (addresses 0x20-0x27, GPA7/GPB7 unused because they are output only),
