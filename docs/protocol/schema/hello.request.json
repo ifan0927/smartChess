@@ -9,6 +9,7 @@
     "fw": {"type": "string"},
     "voice_pack": {"type": "integer", "minimum": 1},
     "boot_id": {"$ref": "common.json#/$defs/bootId"},
-    "occ": {"$ref": "common.json#/$defs/occ"}
+    "occ": {"$ref": "common.json#/$defs/occ"},
+    "reason": {"enum": ["boot", "resync"], "description": "Absent = boot"}
   }
 }

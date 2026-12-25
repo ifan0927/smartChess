@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>智慧棋盤模擬器 (protocol v1)</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>智慧棋盤模擬器 <small>protocol v1</small></h1>
+    <div id="backendBadge" class="badge"></div>
+    <div class="spacer"></div>
+    <button id="btnPower">關機</button>
+    <button id="btnReboot" title="新的 boot_id，seq 從 1 開始，重送 /hello">重開機</button>
+    <button id="btnReset" class="danger" title="清除 localStorage：棋子位置、棋局">全部重設</button>
+  </header>
+
+  <main>
+    <section id="left">
+      <div id="statusBar">
+        <span>state <b id="stState">-</b></span>
+        <span>連線 <b id="stConn">-</b></span>
+        <span>seq <b id="stSeq">-</b></span>
+        <span>events <b id="stEvents">-</b></span>
+        <span>待送 input <b id="stInputs">-</b></span>
+      </div>
+
+      <div id="guidance"></div>
+      <div id="boardWrap">
+        <div id="board" aria-label="棋盤"></div>
+        <div id="ranksLeft"></div>
+      </div>
+      <div id="subtitle"><span id="subtitleLabel"></span><span id="subtitleText">（安靜）</span></div>
+
+      <div id="controls">
+        <div class="knob">
+          <div class="label">旋鈕 <small>← → / 滾輪；↓ 按</small></div>
+          <div class="row">
+            <button id="knobL" title="逆時針一格">⟲</button>
+            <button id="knobPress" class="round" title="短按 = press，按住 0.7 秒 = long">按</button>
+            <button id="knobR" title="順時針一格">⟳</button>
+          </div>
+        </div>
+        <div class="clock">
+          <div class="label">確認鍵（棋鐘）<small>Enter / 空白鍵</small></div>
+          <button id="clockBtn" title="短按 = press，按住 0.7 秒 = long">確認</button>
+        </div>
+      </div>
+
+      <div id="trays">
+        <div class="tray">
+          <div class="label">手上 <small>拖曳棋子就能走棋和吃子；也可以點棋子拿起、點空格放下</small></div>
+          <div id="hand" class="pieces"></div>
+          <button id="btnHandToBox">手上的棋子收進盒子</button>
+        </div>
+        <div class="tray">
+          <div class="label">盒子（棋盤外） <small>點一下拿到手上</small></div>
+          <div id="box" class="pieces"></div>
+        </div>
+        <div class="row wrap">
+          <button id="btnArrange" title="幫電腦走棋、悔棋後擺回去、走錯時放回原位">照棋局擺好</button>
+          <button id="btnSetupAll" title="把所有棋子放回開局位置（會產生一連串 lift/place）">一鍵擺好開局</button>
+          <button id="btnClear">清空棋盤</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="right">
+      <div id="gamePanel">
+        <div id="gameInfo"></div>
+        <div id="moves"></div>
+      </div>
+
+      <details open>
+        <summary>協定紀錄 <span id="logCount"></span></summary>
+        <div class="row">
+          <label><input type="checkbox" id="hidePoll"> 隱藏 poll</label>
+          <button id="btnLogClear">清除</button>
+          <button id="btnLogDownload">下載 JSON</button>
+          <span id="schemaStatus" class="muted"></span>
+        </div>
+        <ol id="log"></ol>
+      </details>
+
+      <details open>
+        <summary>故障注入（套用在下一個請求）</summary>
+        <div class="row wrap">
+          <button data-fault="500">5xx</button>
+          <button data-fault="timeout">逾時</button>
+          <button data-fault="lost" title="後端有處理，但回應沒送到 → 棋盤用同一個 seq 重送">回應遺失</button>
+          <button data-fault="cold" title="冷啟動 4 秒">冷啟動</button>
+          <button data-fault="401">401</button>
+          <button data-fault="426">426</button>
+          <button data-fault="stale_seq">409 stale_seq</button>
+          <label><input type="checkbox" id="netDown"> 斷網</label>
+          <button id="btnReconnect" title="馬上重新 /hello（離線時每 15 秒也會自動試）">重新連線</button>
+        </div>
+        <div class="muted">排隊中：<span id="faultQueue">無</span></div>
+      </details>
+
+      <details>
+        <summary>Mock 後端設定</summary>
+        <div class="grid">
+          <label>網路延遲 (ms)</label><input type="number" id="cfgLatency" min="0" step="50">
+          <label>AI 思考時間 (ms)</label><input type="number" id="cfgThink" min="0" step="250" title="≥ 1000 會回 opponent_thinking + poll_ms">
+          <label>AI 語音生成 (ms)</label><input type="number" id="cfgVoiceMs" min="0" step="500">
+          <label>平常也說話機率</label><input type="number" id="cfgVoiceChance" min="0" max="1" step="0.1">
+          <label>AI 語音失敗 (204)</label><input type="checkbox" id="cfgVoiceFail">
+          <label>同步完播 your_turn</label><input type="checkbox" id="cfgYourTurn">
+        </div>
+      </details>
+
+      <details>
+        <summary>連線目標 / 語音</summary>
+        <div class="grid">
+          <label>後端</label>
+          <select id="cfgBackend"><option value="mock">瀏覽器內 mock</option><option value="http">真實後端 (HTTP)</option></select>
+          <label>Base URL</label><input id="cfgUrl" placeholder="http://localhost:8080">
+          <label>Token</label><input id="cfgToken" type="password" placeholder="Bearer token（只存在這台瀏覽器）">
+          <label>X-Board-Id</label><input id="cfgBoardId">
+          <label>朗讀語音 (TTS)</label><input type="checkbox" id="cfgTts">
+        </div>
+        <button id="btnApplyTarget">套用並重開機</button>
+      </details>
+
+      <details>
+        <summary>最近語音</summary>
+        <ol id="voiceHistory"></ol>
+      </details>
+
+      <details>
+        <summary>目前棋局 (game)</summary>
+        <pre id="gameJson">null</pre>
+      </details>
+    </section>
+  </main>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
