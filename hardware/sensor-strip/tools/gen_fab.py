@@ -8,7 +8,7 @@ import design as d
 out = sys.argv[1]
 # JLCPCB's part library is drawn at a different angle than KiCad's footprints.
 # These are the commonly used corrections; ALWAYS confirm in JLCPCB's preview.
-# LED: LCSC's C7423110 footprint has its pads in the same corners as KiCad's, so 0.
+# LED: LCSC's C2922787 footprint has its pads in the same corners as KiCad's, so 0.
 ROT = {"HALL": 180, "BUF": 180, "MCP": 270, "LED": 0}
 
 fit = [p for p in d.parts() if p.fit]

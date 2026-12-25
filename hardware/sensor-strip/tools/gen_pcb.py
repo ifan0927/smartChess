@@ -220,7 +220,9 @@ for c in range(1, 9):
 
 # ---------------------------------------------------------------- LED chain
 RAIL = -8.2
-track("+5V", [(8.1, RAIL), (d.cell_x(8) + d.LED_DX + 2.45, RAIL)], 1.1)
+PX, PY = 1.64, 0.89                    # LED pad offsets from the LED centre
+TOP, BOT = d.LED_DY - PY, d.LED_DY + PY
+track("+5V", [(8.1, RAIL), (d.cell_x(8) + d.LED_DX + PX, RAIL)], 1.1)
 track("+5V", [(16.9, RAIL), (16.9, -14.4), (22.925, -14.4)], 0.5)
 track("+5V", [(21.1375, -14.4), (21.1375, -13.25)], 0.5)
 via("GND", 18.0, -10.3)
@@ -240,19 +242,19 @@ track("LED_BUF", [(21.1375, -11.35), (24.175, -11.35)])
 for c in range(1, 9):
     lx = d.cell_x(c) + d.LED_DX
     if c == 1:
-        track("LED_D1", [(25.825, -11.35), (lx - 2.45, -11.35)])
+        track("LED_D1", [(25.825, -11.35), (lx - 2.4, -11.35), (lx - PX, BOT)])
     else:
-        px = lx - d.CELL + 2.45
-        track(f"LED_D{c}", [(px, -14.65), (px + 1.2, -14.65), (px + 4.5, -11.35),
-                            (lx - 2.45, -11.35)])
-    track("+5V", [(lx + 2.45, -11.35), (lx + 2.45, RAIL)], 0.5)
-    track("+5V", [(lx + 1.375, -9.5), (lx + 2.45, -9.5)], 0.4)
+        px = lx - d.CELL + PX
+        track(f"LED_D{c}", [(px, TOP), (px + 1.2, TOP), (px + 1.2 - 11.35 - TOP, -11.35),
+                            (lx - 2.4, -11.35), (lx - PX, BOT)])
+    track("+5V", [(lx + PX, BOT), (lx + PX, RAIL)], 0.5)
+    track("+5V", [(lx + 1.375, -9.5), (lx + PX, -9.5)], 0.4)
     via("GND", lx - 1.6, -9.5)
     track("GND", [(lx - 0.175, -9.5), (lx - 1.6, -9.5)], 0.4)
-    via("GND", lx - 4.1, -14.65)
-    track("GND", [(lx - 2.45, -14.65), (lx - 4.1, -14.65)], 0.4)
-ex = d.cell_x(8) + d.LED_DX + 2.45
-track("LED_D9", [(ex, -14.65), (ex, -16.8), (ex - 0.5, -17.3), (303.0, -17.3),
+    via("GND", lx - 3.4, TOP)
+    track("GND", [(lx - PX, TOP), (lx - 3.4, TOP)], 0.4)
+ex = d.cell_x(8) + d.LED_DX + PX
+track("LED_D9", [(ex, TOP), (ex, -16.8), (ex - 0.5, -17.3), (303.0, -17.3),
                  (300.825, -15.125), (300.825, -14.4)])
 track("LED_OUT", [(299.175, -14.4), (299.175, -15.1), (296.975, -17.3), (2.5, -17.3)])
 via("LED_OUT", 2.5, -17.3)
@@ -307,10 +309,10 @@ for c in range(1, 9):
     x = d.cell_x(c)
     text(f"{c} {'FA' if c in d.FA_CELLS else 'AJ'}", x + (6.4 if c == 1 else 8.2), -1.6 if c == 1 else 1.0, 1.2)
     # LED notch = GND corner, needed to check the assembly preview
-    text("G", x + d.LED_DX - 5.4, -13.2, 0.8)
+    text("G", x + d.LED_DX - 4.7, -13.2, 0.8)
 for x, s in ((7.0, "4"), (10.5, "2"), (14.0, "1")):
     text(s, x + 1.6, 2.0, 0.8)
-text("smartChess strip v0.1", 80, 1.0, 1.0)
+text("smartChess strip v0.2", 80, 1.0, 1.0)
 text("ADDR = 0x20 + bridged 4/2/1", 200, 1.0, 0.8)
 text("IN", J1, 4.6, 0.9)
 text("OUT", J2, 4.6, 0.9)
@@ -318,7 +320,7 @@ text("IN", -19.0, 4.7, 1.0, k.B_SilkS)
 text("OUT", -34.7, -6.5, 1.0, k.B_SilkS, 90)
 for i, n in enumerate(["5V", "5V", "GND", "LED", "GND", "SCL", "SDA", "3V3"]):
     text(n, -19.0, -15.25 + 2.5 * i, 0.8, k.B_SilkS)
-text("smartChess sensor strip v0.1 - fit connectors on THIS side", 80, 2.0, 1.2, k.B_SilkS)
+text("smartChess sensor strip v0.2 - fit connectors on THIS side", 80, 2.0, 1.2, k.B_SilkS)
 text("Check 5V / 3V3 / GND for shorts before power-up", 220, 2.0, 1.2, k.B_SilkS)
 
 board.BuildConnectivity()

@@ -20,7 +20,7 @@ FA_CELLS = (1, 2, 3, 4)   # remaining cells get the AJ (less sensitive) version
 LCSC = {
     "DRV5033FA": ("C2869057", "DRV5033FAQDBZR"),
     "DRV5033AJ": ("C85151", "DRV5033AJQDBZR"),
-    "SK6812A": ("C7423110", "SK6812A"),
+    "SK6812MINI-HS": ("C2922787", "SK6812MINI-HS"),
     "MCP23017": ("C47023", "MCP23017-E/SO"),
     "SN74LV1T34": ("C100024", "SN74LV1T34DBVR"),
     "10k": ("C25804", "0603WAF1002T5E"),
@@ -34,7 +34,7 @@ FP = {
     "C": "Capacitor_SMD:C_0603_1608Metric",
     "CB": "Capacitor_SMD:C_1206_3216Metric",
     "HALL": "Package_TO_SOT_SMD:SOT-23",
-    "LED": "LED_SMD:LED_WS2812B_PLCC4_5.0x5.0mm_P3.2mm",
+    "LED": "LED_SMD:LED_WS2812B-Mini_PLCC4_3.5x3.5mm",
     "MCP": "Package_SO:SOIC-28W_7.5x17.9mm_P1.27mm",
     "BUF": "Package_TO_SOT_SMD:SOT-23-5",
     "JST": "Connector_JST:JST_XH_B8B-XH-A_1x08_P2.50mm_Vertical",
@@ -112,7 +112,7 @@ def parts():
                       {"1": "+3V3", "2": f"HALL{c}", "3": "GND"}, x, 0, 180, sym=ver))
         p.append(Part(f"R{10+c}", "R", "10k", {"1": "+3V3", "2": f"HALL{c}"}, x + 3.2, 1.0, 90))
         p.append(Part(f"C{10+c}", "C", "100nF", {"1": "+3V3", "2": "GND"}, x - 0.3, 2.7, 180))
-        p.append(Part(f"D{c}", "LED", "SK6812A",
+        p.append(Part(f"D{c}", "LED", "SK6812MINI-HS",
                       {"1": "+5V", "2": f"LED_D{c+1}", "3": "GND", "4": f"LED_D{c}"},
                       x + LED_DX, LED_DY, 180))
         p.append(Part(f"C{20+c}", "C", "100nF", {"1": "+5V", "2": "GND"},

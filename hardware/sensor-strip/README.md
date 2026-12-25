@@ -1,4 +1,4 @@
-# 8 格感測板 v0.1（實驗板）
+# 8 格感測板 v0.2（實驗板）
 
 一條板子負責棋盤的一橫排：每格一顆 Hall 感測器（偵測棋子底部磁鐵）加一顆 LED。整個棋盤用 8 條一樣的板子串接。
 
@@ -9,6 +9,8 @@
 上兩段是正面（左半、右半），下兩段是背面。
 
 > **2026-12-25 修正：** 第一版的接地銅箔貼到板邊，`cpl.csv` 裡 LED 的角度也差了 180°。兩點都是用 HeyPCB 複查找到的，現在的檔案已修正。板邊銅箔 KiCad 的 DRC 抓不到，所以 `build.sh` 另外用 `check_edge.py` 檢查。如果在修正前下載過檔案，請換成新的。
+>
+> **v0.2（同日）：** LED 從 5 mm 的 SK6812A 換成 3.5 mm 的 SK6812MINI-HS，因為前者在 JLCPCB 不能用便宜的 Economic 組裝。板子外形、孔位、LED 中心位置和接線都沒變，LED 高度約 1.95 mm。**只用正面印著「v0.2」的檔案下單。**
 
 ## 檔案
 
@@ -79,11 +81,11 @@ J1（IN）接上一條板或主控板，J2（OUT）接下一條板。兩個接�
    - LED（D1–D8）：缺角要在板子上印「G」的那一側（左上，GND）。
    - 感測器（U11–U18）：三隻腳要落在三個焊盤上，單獨一隻腳在左邊。
    - U1、U2：第 1 腳的圓點對準板上的三角形。
-5. LED 請維持 SK6812A（C7423110）。常見的 WS2812B 在 JLCPCB 只能選 Standard 組裝，而 Standard 的最小尺寸是 70 × 70 mm，這塊板太窄。
+5. LED 請維持 **SK6812MINI-HS（C2922787）**。2026-12-25 實際上傳時，v0.1 用的 SK6812A（C7423110）和常見的 WS2812B 都被標成「Standard Only」，而 Standard 的最小尺寸是 70 × 70 mm，這塊板太窄。
 
-零件頁在 2026-12-25 查到的庫存：FA 4,408、**AJ 只有 187**、SK6812A 854、MCP23017 4,552、SN74LV1T34 83,171。
+零件頁在 2026-12-25 查到的庫存：FA 4,408、**AJ 只有 187**、SK6812MINI-HS 78,189、MCP23017 4,552、SN74LV1T34 83,171。
 
-費用（只算查得到的公開價，**不是報價**）：組裝固定費約 US$25（設定、鋼網、5 種延伸零件的上料費），兩片的零件約 US$14。電路板本身、運費和稅要上傳後才知道。
+費用：2026-12-25 在 JLCPCB 報價頁看到的金額（v0.1 的板子換上新 LED 試算，未含運費和稅；v0.2 上傳後要再確認）。5 片板子焊 2 片 US$50.59，5 片全焊 US$68.98。
 
 ## 收到後怎麼測
 
@@ -156,7 +158,7 @@ J1（IN）接上一條板或主控板，J2（OUT）接下一條板。兩個接�
 
 - [DRV5033 腳位](https://ti.com/document-viewer/DRV5033/datasheet/pin-configuration-and-functions)、[磁性規格（Q1 版，FA／AJ 門檻）](https://www.ti.com/document-viewer/DRV5033-Q1/datasheet/specifications)
 - [MCP23017 GPA7／GPB7 變更](https://hackaday.com/2023/02/03/mcp23017-went-through-shortage-hell-lost-two-inputs)
-- [SK6812A 規格書](https://atta.szlcsc.com/upload/public/pdf/source/20260416/C5F36641E61C9EC11A1BA520DAF373CD.pdf)、[SN74LV1T34](https://www.ti.com/lit/pdf/SCLS743)
+- [SK6812MINI-HS 規格書](https://www.normandled.com/upload/202105/SK6812MINI-HS%20LED%20Datasheet.pdf)、[SN74LV1T34](https://www.ti.com/lit/pdf/SCLS743)
 - [JLCPCB 組裝能力](https://jlcpcb.com/capabilities/pcb-assembly-capabilities)、[組裝費用](https://jlcpcb.com/help/article/pcb-assembly-price)
 
-注意：不同版本的 SK6812A 規格書腳位**編號**相反，但 2026-04 版的外形圖與這裡的焊盤位置一致（缺角 = GND）。
+注意：SK6812MINI-HS 規格書的腳位**編號**（1 = GND）和 KiCad 焊盤編號（1 = 5V）不同，但四個角的**功能位置**一致（缺角 = GND）。核對時看位置，不要看編號。
