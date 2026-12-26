@@ -27,3 +27,6 @@
 - [ ] Sensor strip v0.2 (`hardware/sensor-strip/`), pending review:
   one MCP23017 per 8-cell strip (addresses 0x20-0x27, GPA7/GPB7 unused because they are output only),
   8-pin daisy chain, FA in cells 1-4 and AJ in cells 5-8 so the first strip settles the FA/AJ question
+- [ ] Main board v0.1 (`hardware/main-board/`), pending review and not built yet: socketed Waveshare
+  ESP32-S3-DEV-KIT-N16R8-M, all other parts factory soldered, MAX98357A on the board (optional BOM without
+  sound), copper foil or a plain button on GPIO4 as the confirm input. Pin map in its README.
