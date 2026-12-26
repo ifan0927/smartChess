@@ -7,12 +7,13 @@ import (
 
 // LED colors.
 const (
-	amber = "#FFB000" // the opponent's move, menu cursor
-	green = "#00FF00" // put a piece here, legal target
-	red   = "#FF0000" // take this piece away
-	white = "#FFFFFF" // the piece in the player's hand
-	blue  = "#0080FF" // hint
-	dim   = "#404040" // other menu options
+	amber  = "#FFB000" // the opponent's move
+	green  = "#00FF00" // put a piece here, legal target
+	red    = "#FF0000" // take this piece away
+	white  = "#FFFFFF" // the piece in the player's hand
+	blue   = "#0080FF" // hint
+	purple = "#A000FF" // menus only
+	pink   = "#FF2080" // menus only
 )
 
 // frame is a full LED frame: one LED per square, the last write wins.

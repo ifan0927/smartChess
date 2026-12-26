@@ -38,13 +38,13 @@
           <div class="label">旋鈕 <small>← → / 滾輪；↓ 按</small></div>
           <div class="row">
             <button id="knobL" title="逆時針一格">⟲</button>
-            <button id="knobPress" class="round" title="短按 = press，按住 0.7 秒 = long">按</button>
+            <button id="knobPress" class="round" title="短按 = press，按住 1 秒 = long">按</button>
             <button id="knobR" title="順時針一格">⟳</button>
           </div>
         </div>
         <div class="clock">
-          <div class="label">確認鍵（棋鐘）<small>Enter / 空白鍵</small></div>
-          <button id="clockBtn" title="短按 = press，按住 0.7 秒 = long">確認</button>
+          <div class="label">確認鍵（棋鐘）<small>Enter / 空白鍵；按住 1 秒 = 長按</small></div>
+          <button id="clockBtn" title="短按 = press，按住 1 秒 = long">確認</button>
         </div>
       </div>
 
@@ -119,6 +119,7 @@
           <label>Base URL</label><input id="cfgUrl" placeholder="http://localhost:8080">
           <label>Token</label><input id="cfgToken" type="password" placeholder="Bearer token（只存在這台瀏覽器）">
           <label>X-Board-Id</label><input id="cfgBoardId">
+          <label>顯示旋鈕（相容測試）</label><input type="checkbox" id="cfgKnob">
           <label>朗讀語音 (TTS)</label><input type="checkbox" id="cfgTts">
         </div>
         <button id="btnApplyTarget">套用並重開機</button>

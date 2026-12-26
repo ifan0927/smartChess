@@ -67,7 +67,7 @@ func (m *Machine) Hello(ctx context.Context, s *State, r *protocol.HelloRequest)
 	if !resync {
 		t.say("hello")
 		if s.Phase == PhasePlay {
-			t.say("resume_ask")
+			t.say("resume_ask", "pick_by_piece")
 			t.openMenu(menuResume)
 		} else {
 			t.toMainMenu()
@@ -221,7 +221,7 @@ func (t *turn) onSetup() error {
 	ready, was := t.occ == protocol.StartOcc, t.SetupReady
 	t.SetupReady = ready
 	switch {
-	case t.pressed("knob", "press") || t.pressed("knob", "long"):
+	case t.pressed("clock", "long") || t.pressed("knob", "press") || t.pressed("knob", "long"):
 		t.toMainMenu()
 	case t.pressed("clock", "press") && ready:
 		t.Phase, t.Base = PhasePlay, t.occ
@@ -244,7 +244,8 @@ func (t *turn) clearIllegal() { t.Illegal, t.IllegalSq = false, nil }
 // ---------------------------------------------------------------- play
 
 func (t *turn) onPlay() error {
-	if t.pressed("knob", "press") {
+	if t.pressed("clock", "long") || t.pressed("knob", "press") {
+		t.say("pick_by_button")
 		t.openMenu(menuInGame)
 		return nil
 	}
