@@ -18,9 +18,10 @@
   Firestore later). The state is loaded and saved on every request.
 - Draws by threefold repetition and the fifty-move rule end the game automatically.
 - Opponent: Stockfish when installed, otherwise a small built-in engine (also the fallback).
+- Firmware framework (2026-12-26, chosen by Claude, pending I-Fan's review): ESP-IDF v5.5 in C.
+  Maintained by Espressif, same code for C3 and S3, builds from the command line or Docker.
 
 ## Open
-- [ ] Firmware framework (Arduino / ESP-IDF / PlatformIO / other)
 - [ ] Offline engine + rules library on the ESP32
 - [ ] Deploy tooling (Cloud Run, Firestore store), Maia
 - [ ] Magnet, panel thickness, DRV5033 AJ vs FA (after testing the first sensor strip)

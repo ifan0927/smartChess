@@ -1,0 +1,33 @@
+menu "Strip test"
+
+    config STRIP_TEST_SDA_GPIO
+        int "I2C SDA GPIO"
+        default 4
+
+    config STRIP_TEST_SCL_GPIO
+        int "I2C SCL GPIO"
+        default 5
+
+    config STRIP_TEST_LED_GPIO
+        int "Strip LED data GPIO"
+        default 6
+
+    config STRIP_TEST_STATUS_LED_GPIO
+        int "Onboard RGB LED GPIO (-1 = none)"
+        default 8 if IDF_TARGET_ESP32C3
+        default -1
+
+    config STRIP_TEST_STRIPS
+        int "Number of chained strips"
+        range 1 8
+        default 1
+        help
+            More than one strip needs its own 5 V supply. Do not power it from the dev board.
+
+    config STRIP_TEST_LED_MAX_MA
+        int "LED current budget (mA)"
+        default 200
+        help
+            Frames that would draw more are dimmed. 200 mA keeps the board within a 500 mA USB port.
+
+endmenu
