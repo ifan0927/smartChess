@@ -13,6 +13,7 @@ const (
 	white  = "#FFFFFF" // the piece in the player's hand
 	blue   = "#0080FF" // hint
 	purple = "#A000FF" // menus only
+	pink   = "#FF2080" // menus only
 )
 
 // frame is a full LED frame: one LED per square, the last write wins.

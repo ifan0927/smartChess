@@ -180,7 +180,7 @@ settles it for the opponent's move and undo.
 **Promotion.** Swapping the pawn for a queen on the promotion square is not `out_of_sync`,
 even though the backend is already waiting for the opponent's move.
 
-**Piece menus** light one *empty* square per option, each in its own color: b, d, f on the
+**Piece menus** light one *empty* square per option, each in its own color (`../led-colors.md`): b, d, f on the
 first free rank of 4, 5, 3, 6, or any empty squares when the board is still full of pieces
 after a game. Any piece may be used, also one from the box. Confirming without placing one
 takes the first option. The piece goes back afterwards: setup or `out_of_sync` shows where.

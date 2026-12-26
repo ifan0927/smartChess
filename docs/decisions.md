@@ -18,9 +18,10 @@
   Firestore later). The state is loaded and saved on every request.
 - Draws by threefold repetition and the fifty-move rule end the game automatically.
 - Opponent: Stockfish when installed, otherwise a small built-in engine (also the fallback).
-- No knob (2026-12-25, proposed): menus before a game are picked by placing a piece on a lit
+- No knob (accepted 2026-12-26): menus before a game are picked by placing a piece on a lit
   square, the in-game menu works with the confirm button alone (press / 1 s hold). Volume and
   brightness use defaults until the parents' web page. Knob inputs stay in the protocol.
+  Every option of a menu has its own color, see `led-colors.md` (basis for the printed guide).
 
 ## Open
 - [ ] Firmware framework (Arduino / ESP-IDF / PlatformIO / other)

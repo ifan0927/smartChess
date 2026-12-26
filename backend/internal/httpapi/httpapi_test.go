@@ -733,7 +733,7 @@ func TestCORS(t *testing.T) {
 func TestPieceMenu(t *testing.T) {
 	b := newBoard(t)
 	b.hello(protocol.ReasonBoot)
-	if b.led("b4") != ledGreen+" blink" || b.led("d4") != "#0080FF" || b.led("f4") != ledAmber {
+	if b.led("b4") != "#0080FF blink" || b.led("d4") != ledAmber || b.led("f4") != "#FF2080" {
 		t.Errorf("%v", b.last.LEDs)
 	}
 	p := b.lift("e2")

@@ -32,22 +32,28 @@ var pieceMenus = map[string][]string{
 	menuSide:   {"menu_side_white", "menu_side_black"},
 }
 
-// optionColors make the options recognisable without the voice.
+// optionColors make the options recognisable without the voice. Colors differ within a
+// menu and keep their meaning across menus where possible. docs/led-colors.md explains
+// them for the printed guide: keep both in sync.
 var optionColors = map[string]string{
-	"menu_resume":           green,
-	"menu_new_game":         purple,
-	"menu_mode_vs_ai":       green,
-	"menu_mode_two_player":  blue,
-	"menu_mode_grandparent": amber,
-	"menu_level_easy":       green,
+	// green: go on; also the easiest
+	"menu_resume":     green,
+	"menu_back":       green,
+	"menu_level_easy": green,
+	// purple: a new game
+	"menu_new_game": purple,
+	// blue: the computer
+	"menu_mode_vs_ai": blue,
+	"menu_hint":       blue,
+
+	"menu_mode_two_player":  amber,
+	"menu_mode_grandparent": pink,
 	"menu_level_normal":     amber,
 	"menu_level_hard":       red,
 	"menu_side_white":       white,
-	"menu_side_black":       purple,
-	"menu_hint":             blue,
+	"menu_side_black":       blue,
 	"menu_undo":             amber,
 	"menu_resign":           red,
-	"menu_back":             green,
 }
 
 func (t *turn) menuOptions() []string {
