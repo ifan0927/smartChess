@@ -1,0 +1,154 @@
+// Board side of the board <-> backend protocol v1 (docs/protocol/README.md, section 8):
+// event buffer, one request in flight, retries with the same seq, resync and going offline.
+//
+// Pure logic: no I/O and no clock. The caller passes the time (ms since boot), sends the
+// requests that board_link_poll() hands out and reports back with board_link_result().
+// Not thread safe: call it from one task.
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define BOARD_LINK_PROTO 1
+#define BOARD_LINK_VOICE_PACK 1
+#define BOARD_LINK_START_OCC 0xffff00000000ffffULL
+
+#define BOARD_LINK_TIMEOUT_MS 10000       // for one attempt, enforced by the caller
+#define BOARD_LINK_WAITING_MS 500         // show the "waiting" effect after this long
+#define BOARD_LINK_OFFLINE_AFTER_MS 30000
+#define BOARD_LINK_RECONNECT_MS 15000
+
+#define BOARD_LINK_MAX_EVENTS 128
+#define BOARD_LINK_MAX_INPUTS 8
+#define BOARD_LINK_MAX_VOICE 8
+#define BOARD_LINK_REQUEST_SIZE 6144
+
+typedef enum {
+    BOARD_INPUT_PRESS,          // confirm button, short press
+    BOARD_INPUT_LONG,           // confirm button, held
+} board_input_t;
+
+// Local status, shown on top of the backend's LED frame.
+typedef enum {
+    BOARD_EFFECT_NONE,
+    BOARD_EFFECT_BOOT,          // no successful /hello yet
+    BOARD_EFFECT_WAITING,       // the answer takes longer than usual
+    BOARD_EFFECT_CONNECTING,    // retrying a failed request
+    BOARD_EFFECT_OFFLINE,
+    BOARD_EFFECT_ERROR,         // token or protocol version refused: needs an adult
+} board_effect_t;
+
+typedef enum { BOARD_ANIM_NONE, BOARD_ANIM_THINKING, BOARD_ANIM_CELEBRATE } board_anim_t;
+
+typedef struct {
+    bool on, blink;
+    uint8_t r, g, b;
+} board_led_t;
+
+typedef struct {
+    bool ai;                    // false: system voice key, true: id for /v1/voice/{id}
+    char id[40];
+} board_voice_t;
+
+typedef struct {
+    bool active;
+    char id[40];
+    char fen[100];
+    char side;                  // 'w' or 'b'
+    char mode[16];
+    int level;
+} board_game_t;
+
+// What the board should show. Compare the *_rev counters to notice changes.
+typedef struct {
+    uint32_t rev;               // +1 for every accepted response
+    char state[24];             // for logs only
+    board_led_t leds[64];       // a1 = 0 ... h8 = 63
+    board_anim_t anim;          // read it through board_link_anim()
+    board_game_t game;          // last known game, for playing on offline
+    uint32_t voice_rev;         // +1: stop the current playback and play this list
+    int voice_count;
+    board_voice_t voice[BOARD_LINK_MAX_VOICE];
+    uint32_t settings_rev;
+    int volume, brightness;
+} board_view_t;
+
+typedef struct {
+    const char *path;
+    const char *body;           // stays valid until board_link_result()
+    size_t len;
+} board_request_t;
+
+typedef struct {
+    uint32_t id;
+    int64_t t;
+    uint8_t sq;
+    bool place;
+} board_event_t;
+
+// Fields are private except `view`. Large: keep it in static memory.
+typedef struct {
+    board_view_t view;
+
+    char fw[24];
+    char boot_id[17];
+    uint64_t occ;
+    int64_t seq;
+    enum { BOARD_LINK_IDLE, BOARD_LINK_IN_FLIGHT, BOARD_LINK_BACKOFF } phase;
+    enum { BOARD_LINK_ONLINE, BOARD_LINK_OFFLINE, BOARD_LINK_HALTED } mode;
+
+    board_event_t events[BOARD_LINK_MAX_EVENTS]; // oldest first
+    int event_count;
+    uint32_t last_event_id;     // newest event
+    uint32_t committed_id;      // newest event the backend has absorbed
+    uint32_t dropped_id;        // newest event lost to a full buffer
+    int64_t last_event_t;
+    bool dirty;                 // something changed since the last report
+
+    board_input_t inputs[BOARD_LINK_MAX_INPUTS];
+    int input_count;
+
+    bool need_hello, had_hello;
+    int64_t hello_at;           // do not send the next /hello before this time
+    int64_t poll_at;            // 0 = no poll requested
+    int conflicts;              // 409s in a row
+
+    // The current request.
+    bool is_hello;
+    char body[BOARD_LINK_REQUEST_SIZE];
+    size_t body_len;
+    uint32_t sent_event_id;     // newest event in this request
+    int failures;
+    int64_t sent_at, retry_at;
+    int64_t failing_since;      // -1 = not failing
+
+    int64_t anim_until;
+} board_link_t;
+
+// boot_id: 8-16 lowercase hex digits, random for every boot. occ: the pieces standing on
+// the board right now (they do not count as events).
+void board_link_init(board_link_t *link, const char *fw, const char *boot_id, uint64_t occ);
+
+// Debounced occupancy, a1 = bit 0. Every changed square becomes a lift or place event.
+void board_link_set_occ(board_link_t *link, uint64_t occ, int64_t now);
+void board_link_input(board_link_t *link, board_input_t input);
+
+// Returns true when a request has to be sent now. Called again only after
+// board_link_result(), it returns false while the request is in flight.
+bool board_link_poll(board_link_t *link, int64_t now, board_request_t *out);
+
+// status: HTTP status, or 0 when there was no complete answer (timeout, no network).
+void board_link_result(board_link_t *link, int status, const char *body, size_t len, int64_t now);
+
+// The network came (back) up: do not wait for the next retry.
+void board_link_network_up(board_link_t *link, int64_t now);
+
+board_effect_t board_link_effect(const board_link_t *link, int64_t now);
+board_anim_t board_link_anim(const board_link_t *link, int64_t now);
+
+const char *board_effect_name(board_effect_t effect);
+
+// "e2" <-> 12. Returns -1 for anything that is not a square.
+int board_square_parse(const char *name);
+void board_square_name(int sq, char out[3]);

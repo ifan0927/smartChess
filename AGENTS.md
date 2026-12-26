@@ -19,6 +19,8 @@ Design source of truth lives outside the repo (project plan); repo-level decisio
 - Backend: `cd backend && go vet ./... && go test ./...` (validates against `docs/protocol/schema`)
 - Simulator: `cd simulator && npm test`
 - Strip driver: `firmware/components/sensor_strip/host_test/run.sh` (needs only a C compiler)
+- Board protocol logic: `firmware/components/board_link/host_test/run.sh` (needs `IDF_PATH`)
+- Main firmware against the Go backend in QEMU: `firmware/board/test/e2e_qemu.py`
 - Firmware build: see `firmware/README.md` (ESP-IDF v5.5.7, Docker works)
 
 ## Conventions

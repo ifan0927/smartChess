@@ -7,6 +7,8 @@
 | 目錄 | 內容 |
 |---|---|
 | `components/sensor_strip/` | 感測板驅動：讀 Hall 感測器、去抖動、控制 LED、限制 LED 電流。支援 1–8 條板 |
+| `components/board_link/` | 棋盤和後端的協定邏輯：重試、重新同步、離線 |
+| `board/` | [棋盤主韌體](board/README.md)：Wi-Fi、跟後端溝通、斷線重試。棋子先用序列埠指令模擬 |
 | `strip-test/` | [感測板測試韌體](strip-test/README.md)：放磁鐵的格子亮燈 |
 
 ## 編譯和燒錄
@@ -41,8 +43,10 @@ esptool --chip esp32c3 write-flash @flash_args
 
 ## 測試
 
-驅動可以在電腦上測，不需要硬體或 ESP-IDF，只要有 C 編譯器：
+感測板驅動可以在電腦上測，不需要硬體或 ESP-IDF，只要有 C 編譯器：
 
 ```sh
 firmware/components/sensor_strip/host_test/run.sh
 ```
+
+協定邏輯和主韌體的測試見 [board/README.md](board/README.md#測試)。
