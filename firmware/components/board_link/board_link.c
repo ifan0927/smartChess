@@ -1,0 +1,402 @@
+#include "board_link.h"
+
+#include <inttypes.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "cJSON.h"
+
+#define CELEBRATE_MS 3000
+#define MAX_BACKOFF_MS 8000
+
+static int64_t backoff_ms(int failures)
+{
+    return failures > 3 ? MAX_BACKOFF_MS : (int64_t)1000 << (failures - 1);
+}
+
+int board_square_parse(const char *s)
+{
+    if (!s || s[0] < 'a' || s[0] > 'h' || s[1] < '1' || s[1] > '8' || s[2]) {
+        return -1;
+    }
+    return (s[1] - '1') * 8 + (s[0] - 'a');
+}
+
+void board_square_name(int sq, char out[3])
+{
+    out[0] = 'a' + sq % 8;
+    out[1] = '1' + sq / 8;
+    out[2] = 0;
+}
+
+const char *board_effect_name(board_effect_t effect)
+{
+    static const char *const names[] = {"online", "boot", "waiting", "connecting", "offline", "error"};
+    return names[effect];
+}
+
+void board_link_init(board_link_t *l, const char *fw, const char *boot_id, uint64_t occ)
+{
+    memset(l, 0, sizeof(*l));
+    snprintf(l->fw, sizeof(l->fw), "%s", fw);
+    snprintf(l->boot_id, sizeof(l->boot_id), "%s", boot_id);
+    l->occ = occ;
+    l->need_hello = true;
+    l->failing_since = -1;
+    l->view.volume = 6;
+    l->view.brightness = 40;
+}
+
+// ---- Board side ----
+
+static void add_event(board_link_t *l, int sq, bool place, int64_t now)
+{
+    if (l->event_count == BOARD_LINK_MAX_EVENTS) {
+        l->dropped_id = l->events[0].id;
+        memmove(l->events, l->events + 1, (BOARD_LINK_MAX_EVENTS - 1) * sizeof(l->events[0]));
+        l->event_count--;
+    }
+    // After a resync the backend drops events by time, so no two events may share one.
+    int64_t t = now > l->last_event_t ? now : l->last_event_t + 1;
+    l->last_event_t = t;
+    l->events[l->event_count++] = (board_event_t){.id = ++l->last_event_id, .t = t, .sq = sq, .place = place};
+    l->dirty = true;
+}
+
+void board_link_set_occ(board_link_t *l, uint64_t occ, int64_t now)
+{
+    uint64_t lifted = l->occ & ~occ, placed = occ & ~l->occ;
+    // A piece moved between two calls was lifted before it was placed.
+    for (int sq = 0; sq < 64; sq++) {
+        if (lifted >> sq & 1) {
+            add_event(l, sq, false, now);
+        }
+    }
+    for (int sq = 0; sq < 64; sq++) {
+        if (placed >> sq & 1) {
+            add_event(l, sq, true, now);
+        }
+    }
+    l->occ = occ;
+}
+
+void board_link_input(board_link_t *l, board_input_t input)
+{
+    // A press made while offline must not fire minutes later.
+    if (l->mode == BOARD_LINK_ONLINE && l->input_count < BOARD_LINK_MAX_INPUTS) {
+        l->inputs[l->input_count++] = input;
+    }
+}
+
+// ---- Requests ----
+
+static void append(board_link_t *l, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+
+static void append(board_link_t *l, const char *fmt, ...)
+{
+    // BOARD_LINK_REQUEST_SIZE fits a full event buffer; the check only guards mistakes.
+    size_t room = sizeof(l->body) - l->body_len;
+    va_list args;
+    va_start(args, fmt);
+    int n = vsnprintf(l->body + l->body_len, room, fmt, args);
+    va_end(args);
+    l->body_len += n < 0 ? 0 : (size_t)n < room ? (size_t)n : room - 1;
+}
+
+static void build_hello(board_link_t *l)
+{
+    l->is_hello = true;
+    l->body_len = 0;
+    append(l, "{\"proto\":%d,\"fw\":\"%s\",\"voice_pack\":%d,\"boot_id\":\"%s\",\"occ\":\"0x%016" PRIx64 "\",\"reason\":\"%s\"}",
+           BOARD_LINK_PROTO, l->fw, BOARD_LINK_VOICE_PACK, l->boot_id, l->occ, l->had_hello ? "resync" : "boot");
+}
+
+static void build_report(board_link_t *l)
+{
+    l->is_hello = false;
+    l->body_len = 0;
+    append(l, "{\"boot_id\":\"%s\",\"seq\":%" PRId64 ",\"occ\":\"0x%016" PRIx64 "\",\"events\":[",
+           l->boot_id, ++l->seq, l->occ);
+    for (int i = 0; i < l->event_count; i++) {
+        const board_event_t *e = &l->events[i];
+        char sq[3];
+        board_square_name(e->sq, sq);
+        append(l, "%s{\"sq\":\"%s\",\"op\":\"%s\",\"t\":%" PRId64 "}", i ? "," : "", sq, e->place ? "place" : "lift", e->t);
+    }
+    append(l, "]");
+    if (l->dropped_id > l->committed_id) {
+        append(l, ",\"overflow\":true");
+    }
+    if (l->input_count) {
+        append(l, ",\"input\":{\"src\":\"clock\",\"event\":\"%s\"}}", l->inputs[0] == BOARD_INPUT_LONG ? "long" : "press");
+        l->input_count--;
+        memmove(l->inputs, l->inputs + 1, l->input_count * sizeof(l->inputs[0]));
+    } else {
+        append(l, ",\"input\":null}");
+    }
+    l->sent_event_id = l->last_event_id;
+    l->dirty = false;
+    l->poll_at = 0;
+}
+
+bool board_link_poll(board_link_t *l, int64_t now, board_request_t *out)
+{
+    if (l->mode == BOARD_LINK_HALTED || l->phase == BOARD_LINK_IN_FLIGHT) {
+        return false;
+    }
+    if (l->phase == BOARD_LINK_BACKOFF) {
+        if (now < l->retry_at) {
+            return false;
+        }
+        // The identical body goes out again.
+    } else if (l->need_hello) {
+        if (now < l->hello_at) {
+            return false;
+        }
+        build_hello(l);
+        l->failures = 0;
+    } else if (l->input_count || l->dirty || (l->poll_at && now >= l->poll_at)) {
+        build_report(l);
+        l->failures = 0;
+    } else {
+        return false;
+    }
+    l->phase = BOARD_LINK_IN_FLIGHT;
+    l->sent_at = now;
+    *out = (board_request_t){.path = l->is_hello ? "/v1/hello" : "/v1/report", .body = l->body, .len = l->body_len};
+    return true;
+}
+
+// ---- Responses ----
+
+static const char *str(const cJSON *o, const char *key)
+{
+    return cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(o, key));
+}
+
+static void copy(char *dst, size_t size, const char *src)
+{
+    snprintf(dst, size, "%s", src ? src : "");
+}
+
+static bool parse_led(const cJSON *item, board_led_t leds[64])
+{
+    int sq = board_square_parse(str(item, "sq"));
+    const char *color = str(item, "c"), *fx = str(item, "fx");
+    unsigned rgb;
+    if (sq < 0 || !color || strlen(color) != 7 || sscanf(color, "#%6x", &rgb) != 1) {
+        return false;
+    }
+    leds[sq] = (board_led_t){.on = true, .blink = fx && !strcmp(fx, "blink"), .r = rgb >> 16, .g = rgb >> 8, .b = rgb};
+    return true;
+}
+
+static void apply_game(board_game_t *g, const cJSON *game)
+{
+    memset(g, 0, sizeof(*g));
+    if (!cJSON_IsObject(game)) {
+        return;
+    }
+    const char *side = str(game, "side");
+    const cJSON *level = cJSON_GetObjectItemCaseSensitive(game, "level");
+    g->active = true;
+    copy(g->id, sizeof(g->id), str(game, "id"));
+    copy(g->fen, sizeof(g->fen), str(game, "fen"));
+    copy(g->mode, sizeof(g->mode), str(game, "mode"));
+    g->side = side ? side[0] : 'w';
+    g->level = cJSON_IsNumber(level) ? level->valueint : 0;
+}
+
+static void apply_voice(board_view_t *v, const cJSON *voice)
+{
+    const cJSON *item;
+    v->voice_count = 0;
+    v->voice_rev++;
+    cJSON_ArrayForEach(item, voice) {
+        const char *sys = str(item, "sys"), *ai = str(item, "ai");
+        if ((sys || ai) && v->voice_count < BOARD_LINK_MAX_VOICE) {
+            board_voice_t *out = &v->voice[v->voice_count++];
+            out->ai = !sys;
+            copy(out->id, sizeof(out->id), sys ? sys : ai);
+        }
+    }
+}
+
+static void say_local(board_link_t *l, const char *key)
+{
+    l->view.voice_rev++;
+    l->view.voice_count = 1;
+    l->view.voice[0].ai = false;
+    copy(l->view.voice[0].id, sizeof(l->view.voice[0].id), key);
+}
+
+static void apply_settings(board_view_t *v, const cJSON *settings)
+{
+    const cJSON *volume = cJSON_GetObjectItemCaseSensitive(settings, "volume");
+    const cJSON *brightness = cJSON_GetObjectItemCaseSensitive(settings, "brightness");
+    if (cJSON_IsNumber(volume) && volume->valueint >= 0 && volume->valueint <= 10) {
+        v->volume = volume->valueint;
+        v->settings_rev++;
+    }
+    if (cJSON_IsNumber(brightness) && brightness->valueint >= 0 && brightness->valueint <= 100) {
+        v->brightness = brightness->valueint;
+        v->settings_rev++;
+    }
+}
+
+static void commit_events(board_link_t *l)
+{
+    int done = 0;
+    while (done < l->event_count && l->events[done].id <= l->sent_event_id) {
+        done++;
+    }
+    l->event_count -= done;
+    memmove(l->events, l->events + done, l->event_count * sizeof(l->events[0]));
+    l->committed_id = l->sent_event_id;
+}
+
+// Applies a 200 body. Returns false, without changing anything, if it is not a response of
+// this protocol (for example the login page of a guest Wi-Fi).
+static bool apply_response(board_link_t *l, const char *body, size_t len, int64_t now)
+{
+    cJSON *root = cJSON_ParseWithLength(body, len);
+    const char *state = str(root, "state");
+    const cJSON *commit = cJSON_GetObjectItemCaseSensitive(root, "commit");
+    const cJSON *leds = cJSON_GetObjectItemCaseSensitive(root, "leds");
+    if (!state || !cJSON_IsBool(commit) || !cJSON_IsArray(leds)) {
+        cJSON_Delete(root);
+        return false;
+    }
+    board_view_t *v = &l->view;
+    v->rev++;
+    copy(v->state, sizeof(v->state), state);
+
+    const cJSON *item;
+    memset(v->leds, 0, sizeof(v->leds));
+    cJSON_ArrayForEach(item, leds) {
+        parse_led(item, v->leds);
+    }
+    if (!l->is_hello && cJSON_IsTrue(commit)) {
+        commit_events(l);
+    }
+
+    const char *anim = str(root, "anim");
+    v->anim = !anim ? BOARD_ANIM_NONE
+              : !strcmp(anim, "thinking") ? BOARD_ANIM_THINKING
+              : !strcmp(anim, "celebrate") ? BOARD_ANIM_CELEBRATE : BOARD_ANIM_NONE;
+    l->anim_until = now + CELEBRATE_MS;
+
+    const cJSON *voice = cJSON_GetObjectItemCaseSensitive(root, "voice");
+    if (cJSON_IsArray(voice)) {
+        apply_voice(v, voice);
+    }
+    const cJSON *game = cJSON_GetObjectItemCaseSensitive(root, "game");
+    if (game) {
+        apply_game(&v->game, game);
+    }
+    apply_settings(v, cJSON_GetObjectItemCaseSensitive(root, "settings"));
+
+    const cJSON *poll = cJSON_GetObjectItemCaseSensitive(root, "poll_ms");
+    l->poll_at = cJSON_IsNumber(poll) && poll->valueint > 0 ? now + poll->valueint : 0;
+    cJSON_Delete(root);
+    return true;
+}
+
+static void request_failed(board_link_t *l, int64_t now)
+{
+    if (l->failing_since < 0) {
+        l->failing_since = l->sent_at;
+    }
+    if (l->mode != BOARD_LINK_OFFLINE && now - l->failing_since < BOARD_LINK_OFFLINE_AFTER_MS) {
+        l->phase = BOARD_LINK_BACKOFF;
+        l->retry_at = now + backoff_ms(++l->failures);
+        return;
+    }
+    // Give this request up. Its events are still in the buffer and go out again after the
+    // resync; the backend recognises the ones it already has.
+    if (l->mode != BOARD_LINK_OFFLINE) {
+        l->mode = BOARD_LINK_OFFLINE;
+        l->input_count = 0;
+        say_local(l, "offline_mode");
+    }
+    l->need_hello = true;
+    l->hello_at = now + BOARD_LINK_RECONNECT_MS;
+}
+
+void board_link_result(board_link_t *l, int status, const char *body, size_t len, int64_t now)
+{
+    if (l->phase != BOARD_LINK_IN_FLIGHT) {
+        return;
+    }
+    l->phase = BOARD_LINK_IDLE;
+
+    if (status == 200 && apply_response(l, body, len, now)) {
+        l->mode = BOARD_LINK_ONLINE;
+        l->failing_since = -1;
+        if (l->is_hello) {
+            l->need_hello = false;
+            l->had_hello = true;
+            l->dirty = l->event_count > 0; // the backend may have missed them
+        } else {
+            l->conflicts = 0;
+        }
+        return;
+    }
+    if (status == 401 || status == 426) {
+        l->mode = BOARD_LINK_HALTED;
+        l->input_count = 0;
+        say_local(l, "need_adult");
+        return;
+    }
+    if (!l->is_hello && status == 400) {
+        l->failing_since = -1;
+        return; // sending it again would not help: go on with the next change
+    }
+    if (!l->is_hello && status == 409) {
+        l->failing_since = -1;
+        l->need_hello = true;
+        l->hello_at = l->conflicts ? now + backoff_ms(l->conflicts) : now; // never loop at full speed
+        l->conflicts++;
+        return;
+    }
+    // No answer, 5xx, or an answer that did not come from our backend.
+    request_failed(l, now);
+}
+
+void board_link_network_up(board_link_t *l, int64_t now)
+{
+    if (l->phase == BOARD_LINK_BACKOFF) {
+        l->retry_at = now;
+    } else if (l->mode == BOARD_LINK_OFFLINE) {
+        l->hello_at = now;
+    }
+}
+
+board_effect_t board_link_effect(const board_link_t *l, int64_t now)
+{
+    if (l->mode == BOARD_LINK_HALTED) {
+        return BOARD_EFFECT_ERROR;
+    }
+    if (l->mode == BOARD_LINK_OFFLINE) {
+        return BOARD_EFFECT_OFFLINE;
+    }
+    if (l->phase != BOARD_LINK_IDLE && l->failures) {
+        return BOARD_EFFECT_CONNECTING;
+    }
+    if (!l->had_hello) {
+        return BOARD_EFFECT_BOOT;
+    }
+    if (l->phase == BOARD_LINK_IN_FLIGHT && now - l->sent_at >= BOARD_LINK_WAITING_MS) {
+        return BOARD_EFFECT_WAITING;
+    }
+    return BOARD_EFFECT_NONE;
+}
+
+board_anim_t board_link_anim(const board_link_t *l, int64_t now)
+{
+    if (l->view.anim == BOARD_ANIM_CELEBRATE && now >= l->anim_until) {
+        return BOARD_ANIM_NONE;
+    }
+    return l->view.anim;
+}

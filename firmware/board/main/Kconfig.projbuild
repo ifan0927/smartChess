@@ -1,0 +1,25 @@
+menu "Smart chessboard"
+
+    config BOARD_BUTTON_GPIO
+        int "Confirm button GPIO (-1 = none)"
+        default 9 if IDF_TARGET_ESP32C3
+        default 0 if IDF_TARGET_ESP32S3
+        default -1
+        help
+            Active low, the internal pull-up is used. The default is the BOOT button of the
+            dev board.
+
+    config BOARD_STATUS_LED_GPIO
+        int "Onboard RGB LED GPIO (-1 = none)"
+        default 8 if IDF_TARGET_ESP32C3
+        default 38 if IDF_TARGET_ESP32S3
+        default -1
+
+    config BOARD_NET_QEMU
+        bool "Use the emulated Ethernet of QEMU instead of Wi-Fi"
+        depends on ETH_USE_OPENETH
+        default n
+        help
+            Only for test/e2e_qemu.py.
+
+endmenu

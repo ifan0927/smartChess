@@ -1,0 +1,333 @@
+// Runs the protocol logic on a PC with a fake clock and hand-written backend answers.
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "board_link.h"
+#include "button.h"
+#include "cJSON.h"
+
+#define CHECK(cond) do { if (!(cond)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); exit(1); } } while (0)
+
+#define OK_KEEP "{\"state\":\"await_player\",\"commit\":false,\"leds\":[]}"
+#define OK_COMMIT "{\"state\":\"await_player\",\"commit\":true,\"leds\":[]}"
+#define SQ(name) (1ULL << board_square_parse(name))
+
+static board_link_t link;
+static board_request_t req;
+static int64_t now;
+
+static bool has(const char *text) { return strstr(req.body, text) != NULL; }
+static bool poll(void) { return board_link_poll(&link, now, &req); }
+static void answer(int status, const char *body) { board_link_result(&link, status, body, body ? strlen(body) : 0, now); }
+
+static void boot(void)
+{
+    now = 1000;
+    board_link_init(&link, "0.1.0", "9f2c1a7e", BOARD_LINK_START_OCC);
+}
+
+static void go_online(void)
+{
+    boot();
+    CHECK(poll() && !strcmp(req.path, "/v1/hello"));
+    answer(200, OK_KEEP);
+    CHECK(!poll());
+}
+
+static void test_hello(void)
+{
+    boot();
+    CHECK(board_link_effect(&link, now) == BOARD_EFFECT_BOOT);
+    CHECK(poll());
+    CHECK(!strcmp(req.body, "{\"proto\":1,\"fw\":\"0.1.0\",\"voice_pack\":1,\"boot_id\":\"9f2c1a7e\","
+                            "\"occ\":\"0xffff00000000ffff\",\"reason\":\"boot\"}"));
+    CHECK(req.len == strlen(req.body));
+    CHECK(!poll()); // one request in flight
+    answer(200, OK_KEEP);
+    CHECK(board_link_effect(&link, now) == BOARD_EFFECT_NONE);
+    CHECK(!poll());
+}
+
+static void test_move(void)
+{
+    go_online();
+    uint64_t lifted = BOARD_LINK_START_OCC & ~SQ("e2");
+    now = 5000;
+    board_link_set_occ(&link, lifted, now);
+    CHECK(poll() && !strcmp(req.path, "/v1/report"));
+    CHECK(!strcmp(req.body, "{\"boot_id\":\"9f2c1a7e\",\"seq\":1,\"occ\":\"0xffff00000000efff\","
+                            "\"events\":[{\"sq\":\"e2\",\"op\":\"lift\",\"t\":5000}],\"input\":null}"));
+    // Changes made meanwhile wait for the answer.
+    now = 5600;
+    board_link_set_occ(&link, lifted | SQ("e4"), now);
+    board_link_input(&link, BOARD_INPUT_PRESS);
+    CHECK(!poll());
+    CHECK(board_link_effect(&link, now) == BOARD_EFFECT_WAITING);
+    answer(200, OK_KEEP);
+    // Not committed: the lift is sent again together with the place and the press.
+    CHECK(poll());
+    CHECK(has("\"seq\":2,\"occ\":\"0xffff00001000efff\""));
+    CHECK(has("[{\"sq\":\"e2\",\"op\":\"lift\",\"t\":5000},{\"sq\":\"e4\",\"op\":\"place\",\"t\":5600}]"));
+    CHECK(has("\"input\":{\"src\":\"clock\",\"event\":\"press\"}}"));
+    // commit removes only what was in the request.
+    now = 5700;
+    board_link_set_occ(&link, (lifted | SQ("e4")) & ~SQ("d7"), now);
+    answer(200, OK_COMMIT);
+    CHECK(poll());
+    CHECK(has("\"events\":[{\"sq\":\"d7\",\"op\":\"lift\",\"t\":5700}],\"input\":null"));
+    answer(200, OK_COMMIT);
+    CHECK(!poll());
+    board_link_input(&link, BOARD_INPUT_LONG);
+    CHECK(poll() && has("\"events\":[],\"input\":{\"src\":\"clock\",\"event\":\"long\"}"));
+}
+
+static void test_events_have_distinct_times(void)
+{
+    go_online();
+    board_link_set_occ(&link, (BOARD_LINK_START_OCC & ~SQ("h1")) | SQ("a4"), 2000);
+    CHECK(poll() && has("{\"sq\":\"h1\",\"op\":\"lift\",\"t\":2000},{\"sq\":\"a4\",\"op\":\"place\",\"t\":2001}"));
+}
+
+static void test_retry_same_body(void)
+{
+    go_online();
+    board_link_input(&link, BOARD_INPUT_PRESS);
+    CHECK(poll());
+    char first[BOARD_LINK_REQUEST_SIZE];
+    strcpy(first, req.body);
+    static const int waits[] = {1000, 2000, 4000, 8000, 8000};
+    for (int i = 0; i < 5; i++) {
+        answer(i % 2 ? 500 : 0, NULL);
+        CHECK(board_link_effect(&link, now) == BOARD_EFFECT_CONNECTING);
+        board_link_set_occ(&link, i % 2 ? BOARD_LINK_START_OCC : 0, now); // must not leak into the retry
+        now += waits[i] - 1;
+        CHECK(!poll());
+        now += 1;
+        CHECK(poll() && !strcmp(req.body, first));
+    }
+    answer(200, OK_KEEP);
+    CHECK(board_link_effect(&link, now) == BOARD_EFFECT_NONE);
+    CHECK(poll() && has("\"seq\":2"));
+}
+
+static void test_offline_and_back(void)
+{
+    go_online();
+    now = 10000;
+    board_link_set_occ(&link, BOARD_LINK_START_OCC & ~SQ("e2"), now);
+    uint32_t voices = link.view.voice_rev;
+    int64_t start = now;
+    CHECK(poll());
+    while (link.mode == BOARD_LINK_ONLINE) {
+        now += 300;
+        answer(0, NULL);
+        while (link.mode == BOARD_LINK_ONLINE && !poll()) {
+            now += 10;
+        }
+        CHECK(now - start < 45000);
+    }
+    CHECK(now - start >= 30000);
+    CHECK(board_link_effect(&link, now) == BOARD_EFFECT_OFFLINE);
+    CHECK(link.view.voice_rev == voices + 1 && !strcmp(link.view.voice[0].id, "offline_mode"));
+
+    board_link_input(&link, BOARD_INPUT_PRESS); // dropped
+    now += 14999;
+    CHECK(!poll());
+    now += 1;
+    CHECK(poll() && !strcmp(req.path, "/v1/hello") && has("\"reason\":\"resync\""));
+    answer(503, NULL);
+    CHECK(!poll());
+    CHECK(link.view.voice_rev == voices + 1); // said only once
+    board_link_network_up(&link, now);
+    CHECK(poll() && has("resync"));
+    CHECK(board_link_effect(&link, now) == BOARD_EFFECT_OFFLINE);
+    answer(200, OK_KEEP);
+    CHECK(board_link_effect(&link, now) == BOARD_EFFECT_NONE);
+    // The uncommitted event follows at once, seq keeps counting, the press is gone.
+    CHECK(poll() && has("\"seq\":2") && has("\"sq\":\"e2\"") && has("\"input\":null"));
+}
+
+static void test_offline_boot(void)
+{
+    boot();
+    while (link.mode == BOARD_LINK_ONLINE) {
+        if (poll()) {
+            answer(0, NULL);
+        }
+        now += 100;
+        CHECK(now < 60000);
+    }
+    board_link_network_up(&link, now);
+    CHECK(poll() && has("\"reason\":\"boot\"")); // still the first hello of this boot
+}
+
+static void test_network_up_skips_backoff(void)
+{
+    boot();
+    CHECK(poll());
+    answer(0, NULL);
+    CHECK(!poll());
+    board_link_network_up(&link, now);
+    CHECK(poll());
+}
+
+static void test_client_errors(void)
+{
+    go_online();
+    now = 2000;
+    board_link_set_occ(&link, BOARD_LINK_START_OCC & ~SQ("e2"), now);
+    CHECK(poll());
+    answer(409, "{\"error\":{\"code\":\"need_hello\",\"message\":\"\"}}");
+    CHECK(poll() && !strcmp(req.path, "/v1/hello") && has("resync"));
+    answer(200, OK_KEEP);
+    CHECK(poll() && has("\"sq\":\"e2\""));
+    answer(409, "{}"); // twice in a row: slow down
+    CHECK(!poll());
+    now += 1000;
+    CHECK(poll() && !strcmp(req.path, "/v1/hello"));
+    answer(200, OK_KEEP);
+    CHECK(poll());
+    answer(400, "{}"); // not retried, goes on with the next change
+    now += 60000;
+    CHECK(!poll());
+    board_link_input(&link, BOARD_INPUT_PRESS);
+    CHECK(poll() && has("\"sq\":\"e2\"") && has("press"));
+    answer(401, "{}");
+    now += 600000;
+    board_link_network_up(&link, now);
+    CHECK(!poll());
+    CHECK(board_link_effect(&link, now) == BOARD_EFFECT_ERROR);
+    CHECK(!strcmp(link.view.voice[0].id, "need_adult"));
+}
+
+static void test_foreign_answers_are_failures(void)
+{
+    static const char *const bodies[] = {"<html>Log in to this Wi-Fi</html>", "", "{}", "[]", "{\"state\":\"menu\",\"commit\":true,\"leds\":["};
+    for (int i = 0; i < 5; i++) {
+        go_online();
+        uint32_t rev = link.view.rev;
+        board_link_input(&link, BOARD_INPUT_PRESS);
+        CHECK(poll());
+        answer(200, bodies[i]);
+        CHECK(link.view.rev == rev && board_link_effect(&link, now) == BOARD_EFFECT_CONNECTING);
+    }
+    static const int statuses[] = {302, 403, 404, 429};
+    for (int i = 0; i < 4; i++) {
+        go_online();
+        board_link_input(&link, BOARD_INPUT_PRESS);
+        CHECK(poll());
+        answer(statuses[i], "{}");
+        now += 1000;
+        CHECK(poll() && has("\"seq\":1"));
+    }
+}
+
+static void test_poll_ms(void)
+{
+    go_online();
+    board_link_input(&link, BOARD_INPUT_PRESS);
+    CHECK(poll());
+    answer(200, "{\"state\":\"opponent_thinking\",\"commit\":true,\"leds\":[],\"anim\":\"thinking\",\"poll_ms\":500}");
+    CHECK(board_link_anim(&link, now) == BOARD_ANIM_THINKING);
+    now += 499;
+    CHECK(!poll());
+    now += 1;
+    CHECK(poll() && has("\"seq\":2") && has("\"events\":[],\"input\":null"));
+    answer(200, "{\"state\":\"game_over\",\"commit\":true,\"leds\":[],\"anim\":\"celebrate\"}");
+    CHECK(board_link_anim(&link, now) == BOARD_ANIM_CELEBRATE);
+    now += 5000;
+    CHECK(!poll());
+    CHECK(board_link_anim(&link, now) == BOARD_ANIM_NONE);
+}
+
+static void test_overflow(void)
+{
+    go_online();
+    for (int i = 0; i < 100; i++) {
+        board_link_set_occ(&link, link.occ ^ SQ("e2"), now += 100000000);
+        board_link_set_occ(&link, link.occ ^ SQ("e4"), now += 100000000);
+    }
+    CHECK(poll());
+    cJSON *body = cJSON_Parse(req.body);
+    CHECK(body); // a full buffer fits the request
+    CHECK(cJSON_GetArraySize(cJSON_GetObjectItem(body, "events")) == BOARD_LINK_MAX_EVENTS);
+    CHECK(cJSON_IsTrue(cJSON_GetObjectItem(body, "overflow")));
+    cJSON_Delete(body);
+    // Events sent in this request but pushed out meanwhile are not lost.
+    board_link_set_occ(&link, link.occ ^ SQ("a2"), now + 1);
+    answer(200, OK_COMMIT);
+    CHECK(poll() && !has("overflow") && has("[{\"sq\":\"a2\""));
+}
+
+static void test_examples(const char *dir)
+{
+    static const char *const files[] = {"01-hello.response.json", "02-report-lift.response.json",
+        "03-report-confirm.response.json", "04-report-illegal.response.json", "05-report-thinking.response.json"};
+    go_online();
+    for (int i = 0; i < 5; i++) {
+        char path[512], body[4096];
+        snprintf(path, sizeof(path), "%s/%s", dir, files[i]);
+        FILE *f = fopen(path, "r");
+        CHECK(f);
+        body[fread(body, 1, sizeof(body) - 1, f)] = 0;
+        fclose(f);
+        uint32_t rev = link.view.rev;
+        now += 1000;
+        board_link_input(&link, BOARD_INPUT_PRESS);
+        CHECK(poll());
+        answer(200, body);
+        const board_view_t *v = &link.view;
+        CHECK(v->rev == rev + 1);
+        if (i == 0) {
+            const board_led_t *d4 = &v->leds[board_square_parse("d4")], *e4 = &v->leds[board_square_parse("e4")];
+            CHECK(d4->on && d4->blink && d4->r == 0xFF && d4->g == 0xB0 && d4->b == 0);
+            CHECK(e4->on && !e4->blink && !v->leds[0].on);
+            CHECK(v->voice_count == 3 && !strcmp(v->voice[2].id, "menu_resume"));
+            CHECK(!v->game.active && v->volume == 6 && v->brightness == 40);
+        }
+        if (i == 2) {
+            CHECK(v->game.active && v->game.side == 'w' && !strcmp(v->game.mode, "vs_ai") && v->game.level == 1);
+            CHECK(strstr(v->game.fen, "4p3/4P3") && v->voice[1].ai && !strcmp(v->voice[1].id, "v_123"));
+        }
+        if (i >= 3) {
+            CHECK(v->game.active); // absent = unchanged
+        }
+    }
+}
+
+static void test_button(void)
+{
+    button_t b = {0};
+    int presses = 0, longs = 0;
+    for (int64_t t = 0; t < 10000; t += 10) {
+        bool down = (t >= 100 && t < 110)          // glitch
+                    || (t >= 1000 && t < 1300)     // short press
+                    || (t >= 3000 && t < 5000);    // held
+        button_event_t e = button_update(&b, down, t);
+        presses += e == BUTTON_PRESS;
+        longs += e == BUTTON_LONG;
+        CHECK(e != BUTTON_LONG || t == 4000);
+    }
+    CHECK(presses == 1 && longs == 1);
+}
+
+int main(int argc, char **argv)
+{
+    CHECK(argc == 2);
+    test_hello();
+    test_move();
+    test_events_have_distinct_times();
+    test_retry_same_body();
+    test_offline_and_back();
+    test_offline_boot();
+    test_network_up_skips_backoff();
+    test_client_errors();
+    test_foreign_answers_are_failures();
+    test_poll_ms();
+    test_overflow();
+    test_examples(argv[1]);
+    test_button();
+    puts("board_link: all tests passed");
+    return 0;
+}

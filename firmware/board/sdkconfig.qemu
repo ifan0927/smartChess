@@ -1,0 +1,5 @@
+# Used by test/e2e_qemu.py on top of sdkconfig.defaults. QEMU has no Wi-Fi, LED or button.
+CONFIG_ETH_USE_OPENETH=y
+CONFIG_BOARD_NET_QEMU=y
+CONFIG_BOARD_STATUS_LED_GPIO=-1
+CONFIG_BOARD_BUTTON_GPIO=-1
