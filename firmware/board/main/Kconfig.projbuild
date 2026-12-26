@@ -12,6 +12,7 @@ menu "Smart chessboard"
     config BOARD_STATUS_LED_GPIO
         int "Onboard RGB LED GPIO (-1 = none)"
         default 8 if IDF_TARGET_ESP32C3
+        default 38 if IDF_TARGET_ESP32S3
         default -1
 
     config BOARD_NET_QEMU
