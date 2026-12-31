@@ -23,8 +23,8 @@ LOWER = ["3V3", "3V3", "RST", "4", "5", "6", "7", "15", "16", "17", "18", "8", "
 UPPER = ["G", "TX", "RX", "1", "2", "42", "41", "40", "39", "38", "37", "36", "35", "0",
          "45", "48", "47", "21", "20", "19", "G", "G"]
 
-GPIO = {"4": "TOUCH", "5": "AMP_EN", "6": "I2S_DOUT", "7": "I2S_BCLK", "15": "I2S_LRCLK",
-        "16": "SDA", "17": "SCL", "18": "LED_MCU"}
+GPIO = {"4": "BTN_WHITE", "5": "AMP_EN", "6": "I2S_DOUT", "7": "I2S_BCLK", "15": "I2S_LRCLK",
+        "16": "SDA", "17": "SCL", "18": "LED_MCU", "8": "BTN_BLACK"}
 
 # value -> (LCSC part number, manufacturer part number)
 LCSC = {
@@ -112,8 +112,8 @@ def parts():
     p.append(Part("R3", "R", "1k", {"1": "+3V3", "2": "LED_PWR"}, 77.6, 50.5))
 
     p.append(Part("J2", "XH", "XH-8P", {str(i + 1): n for i, n in enumerate(STRIP)},
-                  62.0, 48.6, 180))
-    p.append(Part("R4", "R", "330R", {"1": "LED_MCU", "2": "LED_OUT"}, 54.5, 38.0, 270))
+                  62.5, 48.6, 180))
+    p.append(Part("R4", "R", "330R", {"1": "LED_MCU", "2": "LED_OUT"}, 55.0, 38.0, 270))
 
     def socket(ref, names, y, power):
         nets = {}
@@ -136,12 +136,15 @@ def parts():
     # datasheet asks for a series resistor on SD_MODE in that case.
     p.append(Part("R6", "R", "5.1k", {"1": "AMP_EN", "2": "AMP_SD"}, 17.16, 34.9, 270))
     p.append(Part("C6", "C", "100nF", {"1": "+5V", "2": "GND"}, 23.6, 42.6, 180))
-    p.append(Part("C7", "CB", "22uF", {"1": "+5V", "2": "GND"}, 22.6, 45.2, 180))
-    p.append(Part("J5", "TERM", "Terminal 2P", {"1": "SPK+", "2": "SPK-"}, 29.0, 48.4))
+    p.append(Part("C7", "CB", "22uF", {"1": "+5V", "2": "GND"}, 27.5, 42.2))
+    p.append(Part("J5", "TERM", "Terminal 2P", {"1": "SPK+", "2": "SPK-"}, 33.9, 48.4))
 
-    # Confirm input: copper foil, or a plain button between the two terminals
-    p.append(Part("R5", "R", "1k", {"1": "TOUCH", "2": "TOUCH_IN"}, 11.8, 42.0, 270))
-    p.append(Part("J6", "TERM", "Terminal 2P", {"1": "TOUCH_IN", "2": "GND"}, 11.8, 48.4))
+    # Two push buttons, each with its own terminal: no shared ground wire to split.
+    # Pressed = low, pull-ups are inside the ESP32. 1k limits static coming in on the wires.
+    p.append(Part("R5", "R", "1k", {"1": "BTN_WHITE", "2": "BTN_WHITE_IN"}, 10.6, 42.0, 270))
+    p.append(Part("J6", "TERM", "Terminal 2P", {"1": "BTN_WHITE_IN", "2": "GND"}, 10.6, 48.4))
+    p.append(Part("R7", "R", "1k", {"1": "BTN_BLACK", "2": "BTN_BLACK_IN"}, 19.6, 42.0, 270))
+    p.append(Part("J7", "TERM", "Terminal 2P", {"1": "BTN_BLACK_IN", "2": "GND"}, 22.25, 48.4))
 
     for i, (x, y) in enumerate(((3.5, 3.5), (86.5, 3.5), (3.5, 51.5), (86.5, 51.5))):
         p.append(Part(f"H{i+1}", "HOLE", "M3", {}, x, y, fit=False))

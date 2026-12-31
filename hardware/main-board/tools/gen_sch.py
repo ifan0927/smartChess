@@ -155,9 +155,11 @@ for i, n in enumerate(d.UPPER):
 note("To sensor strip 1 (IN), pin 1 to pin 1. I2C pull-ups are on the strips.", 180, 95)
 place(P["J2"], 164, 100, (3, -10.5))
 place(P["R4"], 190, 98)
-note("Confirm input: copper foil on terminal 1 (or a button across 1 and 2)", 290, 103)
+note("Two push buttons to GND, pull-ups inside the ESP32", 290, 103)
 place(P["R5"], 244, 94)
 place(P["J6"], 268, 94, (3, -4))
+place(P["R7"], 244, 116)
+place(P["J7"], 268, 116, (3, -4))
 note("Sound, optional. Gain pin open = 9 dB, AMP_EN low = off", 170, 160)
 place(P["U3"], 160, 150, (3, -17))
 place(P["R6"], 128, 146)
@@ -176,7 +178,7 @@ lib = "\n".join(libs.values())
 with open(sys.argv[1], "w") as f:
     f.write(f"""(kicad_sch (version 20250114) (generator "smartchess_gen") (generator_version "9.0")
 (uuid "{ROOT}") (paper "A3")
-(title_block (title "smartChess main board") (rev "0.1") (date "2026-12-26"))
+(title_block (title "smartChess main board") (rev "0.2") (date "2026-12-31"))
 (lib_symbols
 {lib}
 )
