@@ -24,6 +24,15 @@ type Machine struct {
 	Now     func() time.Time
 }
 
+const (
+	// waitPollMS is how often the board asks for a new opponent before the first move, and
+	// waitPollFor how long it keeps asking after somebody last touched it.
+	waitPollMS  = 2000
+	waitPollFor = 10 * time.Minute
+	// settle is how long after the board went on by itself a press still means "done".
+	settle = 3 * time.Second
+)
+
 // maxCarry bounds the events kept across reconnects.
 const maxCarry = 256
 
@@ -36,8 +45,7 @@ type turn struct {
 	occ      protocol.Occ
 	events   []protocol.Event // since the last commit, oldest first
 	overflow bool
-	input    *protocol.Input
-	confirm  bool // the button was pressed for the board itself, not for a menu
+	confirm  bool // the button was pressed
 
 	line     *rules.Line // the running game, nil without one
 	commit   bool
@@ -64,16 +72,15 @@ func (m *Machine) Hello(ctx context.Context, s *State, r *protocol.HelloRequest)
 		return nil, err
 	}
 	t.settings = true
-	if !resync {
+	s.ActiveAt = m.Now()
+	if resync {
+		err = t.run()
+	} else {
+		// Every power-on is a new game: nobody has to answer a question first.
 		t.say("hello")
-		if s.Phase == PhasePlay {
-			t.say("resume_ask", "pick_by_piece")
-			t.openMenu(menuResume)
-		} else {
-			t.toMainMenu()
-		}
+		t.newGame()
 	}
-	if err := t.run(); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	return t.finish(nil), nil
@@ -100,7 +107,12 @@ func (m *Machine) Report(ctx context.Context, s *State, r *protocol.ReportReques
 			t.events = append(t.events, e)
 		}
 	}
-	t.overflow, t.input = r.Overflow, r.Input
+	t.overflow = r.Overflow
+	// A child may hold the button for a while: long means the same as short.
+	t.confirm = r.Input != nil && r.Input.Src == "clock"
+	if r.Input != nil || *r.Occ != ses.LastOcc {
+		s.ActiveAt = m.Now()
+	}
 	if err := t.run(); err != nil {
 		return nil, err
 	}
@@ -128,6 +140,9 @@ func (s *Session) carryOver(occ protocol.Occ) {
 }
 
 func (m *Machine) newTurn(ctx context.Context, s *State, occ protocol.Occ) (*turn, error) {
+	if !ValidOpponent(s.Opponent) {
+		s.Opponent = OpponentEasy
+	}
 	t := &turn{State: s, m: m, ctx: ctx, occ: occ, events: s.Session.Carry}
 	if s.Game != nil {
 		l, err := rules.Replay(s.Game.Moves)
@@ -151,6 +166,9 @@ func (t *turn) finish(sent []protocol.Event) *protocol.Response {
 	} else {
 		t.Session.Pending = sent
 	}
+	if t.poll == 0 && t.Waiting() && t.m.Now().Sub(t.ActiveAt) < waitPollFor {
+		t.poll = waitPollMS
+	}
 	r := &protocol.Response{
 		State: t.protocolState(), Commit: t.commit, LEDs: t.frame(),
 		Anim: t.anim, PollMS: t.poll, Game: t.gameInfo(),
@@ -170,73 +188,85 @@ func (t *turn) say(keys ...string) { t.voice = append(t.voice, keys...) }
 // done marks the events as absorbed.
 func (t *turn) done() { t.commit, t.events = true, nil }
 
-func (t *turn) pressed(src, event string) bool {
-	return t.input != nil && t.input.Src == src && t.input.Event == event
-}
-
 func (t *turn) run() error {
-	if t.Menu != nil {
-		if t.Phase != PhasePlay {
-			t.done() // moving pieces around means nothing here
-		}
-		return t.onMenu()
+	if t.Waiting() {
+		t.meetOpponent()
 	}
 	switch t.Phase {
 	case PhaseSetup:
-		return t.onSetup()
+		t.done()
+		if t.occ == protocol.StartOcc {
+			t.startPlay()
+		} else if t.confirm {
+			t.say("setup_start")
+		}
 	case PhasePlay:
 		return t.onPlay()
 	case PhaseOver:
 		t.done()
-		if t.input != nil && t.input.Event == "press" {
-			t.toMainMenu()
+		if t.confirm && !t.justSettled() || t.occ != t.Base {
+			t.newGame()
 		}
-		return nil
+	default:
+		t.newGame()
 	}
-	return fmt.Errorf("invalid phase %q", t.Phase)
+	return nil
 }
 
-// ---------------------------------------------------------------- setup
+// ---------------------------------------------------------------- new game
 
-func (t *turn) startSetup() {
+// newGame forgets the current game. It starts at once if the pieces are in place.
+func (t *turn) newGame() {
 	t.GameCounter++
 	t.Game = &Game{
 		ID:   fmt.Sprintf("g_%s_%02d", t.m.Now().UTC().Format("20060102"), t.GameCounter),
-		Mode: t.Draft.Mode, Level: t.Draft.Level, Side: t.Draft.Side, Moves: []string{},
+		Side: rules.White, Moves: []string{},
 	}
 	t.line, _ = rules.Replay(nil)
-	t.Menu, t.Phase = nil, PhaseSetup
-	t.clearBoardState()
-	t.done()
-	t.SetupReady = t.occ == protocol.StartOcc
-	if t.SetupReady {
-		t.say("setup_ready")
+	t.Phase = PhaseSetup
+	t.settled()
+	t.meetOpponent()
+	if t.occ == protocol.StartOcc {
+		t.startPlay()
 	} else {
 		t.say("setup_start")
 	}
 }
 
-func (t *turn) onSetup() error {
-	t.done()
-	ready, was := t.occ == protocol.StartOcc, t.SetupReady
-	t.SetupReady = ready
-	switch {
-	case t.pressed("clock", "long") || t.pressed("knob", "press") || t.pressed("knob", "long"):
-		t.toMainMenu()
-	case t.pressed("clock", "press") && ready:
-		t.Phase, t.Base = PhasePlay, t.occ
-		return t.advance()
-	case t.pressed("clock", "press"):
-		t.say("setup_start")
-	case ready && !was:
-		t.say("setup_ready")
-	}
-	return nil
+func (t *turn) startPlay() {
+	t.Phase = PhasePlay
+	t.settled()
+	t.say("game_start")
 }
 
-func (t *turn) clearBoardState() {
-	t.Steps, t.Stray, t.Swap, t.Hint, t.SetupReady = nil, false, nil, nil, false
+// meetOpponent applies the chosen opponent to a game without moves and says who it is
+// after a card was used.
+func (t *turn) meetOpponent() {
+	if t.Game != nil && t.Game.Result == "" {
+		o := opponents[t.Opponent]
+		t.Game.Mode, t.Game.Level = o.mode, o.level
+	}
+	if t.Announce {
+		t.say("opponent_" + t.Opponent)
+		t.Announce = false
+	}
+}
+
+// settled makes the current occupancy the new base.
+func (t *turn) settled() {
+	t.Base, t.Step, t.Stray, t.Hint = t.occ, nil, false, nil
+	t.SettledAt = t.m.Now()
 	t.clearIllegal()
+	t.done()
+}
+
+// justSettled reports whether a press only means "done", and lets the next one count.
+func (t *turn) justSettled() bool {
+	just := t.m.Now().Sub(t.SettledAt) < settle
+	if just {
+		t.SettledAt = time.Time{}
+	}
+	return just
 }
 
 func (t *turn) clearIllegal() { t.Illegal, t.IllegalSq = false, nil }
@@ -244,14 +274,36 @@ func (t *turn) clearIllegal() { t.Illegal, t.IllegalSq = false, nil }
 // ---------------------------------------------------------------- play
 
 func (t *turn) onPlay() error {
-	if t.pressed("clock", "long") || t.pressed("knob", "press") {
-		t.say("pick_by_button")
-		t.openMenu(menuInGame)
-		return nil
+	if t.kingTapped() {
+		t.switchSides()
+		return t.advance()
 	}
-	t.confirm = t.pressed("clock", "press")
-	if len(t.Steps) == 0 && !t.opponentToMove() && t.confirm {
-		return t.confirmMove()
+	myTurn := t.Step == nil && !t.opponentToMove()
+	var move *rules.Move
+	if myTurn && t.occ != t.Base {
+		move = t.findMove()
+	}
+	if move == nil && t.occ != t.Base && (t.Step == nil || t.occ != t.Step.Expected) {
+		if t.occ == protocol.StartOcc {
+			t.newGame()
+			return nil
+		}
+		if n, ok := t.putBack(); ok {
+			t.line = t.line.At(n)
+			t.Game.Moves = t.Game.Moves[:n]
+			t.settled()
+			return t.advance()
+		}
+	}
+	if myTurn && t.confirm {
+		switch {
+		case t.occ == t.Base:
+			return t.help()
+		case move != nil:
+			return t.confirmMove(*move)
+		}
+		t.rejectMove()
+		return nil
 	}
 	return t.advance()
 }
@@ -260,19 +312,78 @@ func (t *turn) opponentToMove() bool {
 	return t.Game.Mode == ModeVsAI && t.line.Turn() != t.Game.Side
 }
 
-// advance moves the game on as far as possible without the player: it checks whether
-// the pending steps are done, ends the game, and plays the opponent's move.
-func (t *turn) advance() error {
-	if len(t.Steps) > 0 {
-		if !t.followSteps() {
-			return nil
-		}
-		if t.line.End() == "" && !t.opponentToMove() {
-			t.say("your_turn")
+// canSwitchSides: nobody has moved a piece yet, not even for the opponent.
+func (t *turn) canSwitchSides() bool {
+	return t.Game.Mode == ModeVsAI && t.Base == protocol.StartOcc &&
+		(t.line.Len() == 0 || t.line.Len() == 1 && t.Step != nil && t.Game.Side == rules.Black)
+}
+
+// kingTapped reports whether the black king, and nothing else, was picked up and put back
+// before the first move: that is how a player chooses black.
+func (t *turn) kingTapped() bool {
+	if !t.canSwitchSides() || t.occ != t.Base || !landed(t.events, blackKing, blackKing) {
+		return false
+	}
+	for _, e := range t.events {
+		if e.Sq != blackKing {
+			return false
 		}
 	}
+	return true
+}
+
+func (t *turn) switchSides() {
+	t.Game.Side = rules.Other(t.Game.Side)
+	t.line, t.Game.Moves = t.line.At(0), []string{}
+	t.settled()
+	if t.Game.Side == rules.White {
+		t.say("game_start")
+	}
+}
+
+// putBack recognises a takeback: the pieces stand as they did before an earlier move of
+// the player. It returns the number of moves that remain.
+func (t *turn) putBack() (int, bool) {
+	now := t.line.Len()
+	if t.Step != nil {
+		now-- // shown, but not made on the board yet
+	}
+	for n := now - 1; n >= 0; n-- {
+		l := t.line.At(n)
+		if t.Game.Mode == ModeVsAI && l.Turn() != t.Game.Side || l.Occ() != t.occ {
+			continue
+		}
+		if t.overflow || t.placed(t.line.Replaced(n, now)) {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+func (t *turn) placed(squares protocol.Occ) bool {
+	for _, sq := range squares.Squares() {
+		if lastIndex(t.events, sq, protocol.Place) < 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// advance moves the game on as far as possible without the player: it checks whether the
+// opponent's move was made on the board, ends the game, and plays the opponent's move.
+func (t *turn) advance() error {
+	if t.Step != nil {
+		if !t.stepDone() {
+			t.checkStray()
+			if t.confirm {
+				t.repeatStep()
+			}
+			return nil
+		}
+		t.settled()
+	}
 	if end := t.line.End(); end != "" {
-		t.endByPosition(end)
+		t.endGame(end)
 		return nil
 	}
 	if !t.opponentToMove() {
@@ -296,7 +407,7 @@ func (t *turn) advance() error {
 	if err != nil {
 		return fmt.Errorf("opponent move: %w", err)
 	}
-	t.Steps = []Step{opponentStep(mv, t.line.Occ())}
+	t.Step = &Step{From: mv.From, To: mv.To, Extra: mv.Extra, Capture: mv.Capture, Expected: t.line.Occ()}
 	t.say("opponent_moved")
 	if mv.Promotion {
 		t.say("promote_queen")
@@ -309,19 +420,13 @@ func (t *turn) advance() error {
 }
 
 func (t *turn) play(uci string) (rules.Move, error) {
-	var mv rules.Move
-	for _, m := range t.line.Legal() {
-		if m.UCI == uci {
-			mv = m
-		}
-	}
 	if err := t.line.Play(uci); err != nil {
-		return mv, err
+		return rules.Move{}, err
 	}
 	t.Game.Moves = append(t.Game.Moves, uci)
 	t.Hint = nil
 	t.clearIllegal()
-	return mv, nil
+	return t.line.MoveAt(t.line.Len() - 1), nil
 }
 
 // playerIdle handles sensor changes while the player is thinking or moving.
@@ -336,136 +441,105 @@ func (t *turn) playerIdle() {
 	}
 }
 
-// followSteps checks the physical board against the pending steps and reports whether
-// all of them are done.
-func (t *turn) followSteps() bool {
-	// The player may put several steps right in one go, so look for the furthest match.
-	// Pressing the button when the squares are right settles it if we missed an event.
-	sure := t.overflow || t.confirm
-	reached, swapped := 0, true
-	for i, st := range t.Steps {
-		swapped = swapped && st.swapped(t.events)
-		if t.occ == st.Expected && (swapped || sure) {
-			reached = i + 1
-		}
-	}
-	if reached > 0 {
-		t.Base = t.Steps[reached-1].Expected
-		t.Steps = t.Steps[reached:]
-		t.Stray, t.Swap = false, nil
-		t.done()
-		if len(t.Steps) == 0 {
-			t.Steps = nil
-			return true
-		}
-	}
-	t.checkStray()
-	if t.confirm {
-		t.repeatStep()
-	}
-	return false
+// stepDone reports whether the opponent's move was made on the board. The occupancy
+// cannot tell "capturing piece in hand" from "captured", so that also needs the events,
+// or a press in case we missed one.
+func (t *turn) stepDone() bool {
+	return t.occ == t.Step.Expected &&
+		(!t.Step.Capture || landed(t.events, t.Step.From, t.Step.To) || t.overflow || t.confirm)
 }
 
 // repeatStep says again what we are waiting for, unless something was just said.
 func (t *turn) repeatStep() {
 	switch {
-	case len(t.voice) > 0 || len(t.Steps) == 0:
-	case t.Steps[0].Kind == StepOpponent && !t.Stray:
-		t.say("opponent_moved")
-	default:
+	case len(t.voice) > 0:
+	case t.Stray:
 		t.say("out_of_sync")
+	default:
+		t.say("opponent_moved")
 	}
 }
 
-// checkStray notices pieces that are out of place and not part of the current step.
+// checkStray notices pieces that are out of place and not part of the opponent's move.
 func (t *turn) checkStray() {
-	st := t.Steps[0]
-	ok := st.touches()
-	if t.Swap != nil {
-		ok |= t.Swap.Bit()
+	ok := touches(t.Step.From, t.Step.To, t.Step.Extra)
+	if !t.confirm && !t.Stray {
+		// The player may be taking back the last move, or swapping a promoted pawn.
+		if m := t.ownMove(); m != nil {
+			ok |= moveTouches(*m)
+		}
+		if t.canSwitchSides() {
+			ok |= blackKing.Bit()
+		}
 	}
-	stray := st.Kind == StepFix || (t.occ^t.Base)&^ok != 0
+	stray := (t.occ^t.Base)&^ok != 0
 	if stray && !t.Stray {
 		t.say("out_of_sync")
 	}
 	t.Stray = stray
 }
 
-func (t *turn) endByPosition(reason string) {
-	t.Game.Reason = reason
-	result := ResultDraw
-	if reason == rules.Checkmate {
-		result = ResultWin
-		t.Game.Loser = t.line.Turn()
-		if t.Game.Mode == ModeVsAI && t.Game.Loser == t.Game.Side {
-			result = ResultLose
-		}
+// ownMove is the player's move that the opponent's current move answers.
+func (t *turn) ownMove() *rules.Move {
+	if t.Step == nil || t.line.Len() < 2 {
+		return nil
 	}
-	t.endGame(result)
+	m := t.line.MoveAt(t.line.Len() - 2)
+	return &m
 }
 
-func (t *turn) endGame(result string) {
-	t.Game.Result = result
-	t.Phase, t.Menu = PhaseOver, nil
-	t.clearBoardState()
-	t.done()
-	t.say(result)
-	if result == ResultWin {
+func (t *turn) endGame(reason string) {
+	t.Game.Reason, t.Game.Result = reason, ResultDraw
+	if reason == rules.Checkmate {
+		t.Game.Result, t.Game.Loser = ResultWin, t.line.Turn()
+		if t.Game.Mode == ModeVsAI && t.Game.Loser == t.Game.Side {
+			t.Game.Result = ResultLose
+		}
+	}
+	t.Phase = PhaseOver
+	t.settled()
+	t.say(t.Game.Result)
+	if t.Game.Result == ResultWin {
 		t.anim = protocol.AnimCelebrate
 	}
 }
 
 // ---------------------------------------------------------------- the player's move
 
-// confirmMove finds the legal move that explains the physical board.
-func (t *turn) confirmMove() error {
-	if t.occ == t.Base {
-		t.done()
-		t.clearIllegal()
-		t.say("not_finished")
-		return nil
-	}
-	legal := t.line.Legal()
-	var best *rules.Move
+// findMove finds the legal move that explains the physical board.
+func (t *turn) findMove() *rules.Move {
+	var best, capture *rules.Move
 	captures := 0
-	for i := range legal {
-		m := &legal[i]
-		if m.Promotion && m.UCI[4] != 'q' || t.line.After(*m) != t.occ {
+	for _, m := range t.line.Legal() {
+		if m.Promotion && m.UCI[4] != 'q' || t.line.After(m) != t.occ {
 			continue
 		}
 		if !m.Capture {
-			best = m // occupancy identifies every other move
-			break
+			return &m // occupancy identifies every other move
 		}
 		captures++
+		capture = &m
 		// Taking a piece looks like holding the capturing one, and a queen may have
 		// several victims: the square something was last put on tells.
 		if landed(t.events, m.From, m.To) &&
 			(best == nil || lastIndex(t.events, m.To, protocol.Place) > lastIndex(t.events, best.To, protocol.Place)) {
-			best = m
+			best = &m
 		}
 	}
 	if best == nil && captures == 1 && t.overflow {
-		for i := range legal {
-			if m := &legal[i]; t.line.After(*m) == t.occ && (!m.Promotion || m.UCI[4] == 'q') {
-				best = m
-			}
-		}
+		return capture
 	}
-	if best == nil {
-		t.rejectMove(legal)
-		return nil
-	}
+	return best
+}
 
-	mv, err := t.play(best.UCI)
+func (t *turn) confirmMove(m rules.Move) error {
+	mv, err := t.play(m.UCI)
 	if err != nil {
 		return err
 	}
 	t.Base = t.occ
 	t.done()
-	t.Swap = nil
 	if mv.Promotion {
-		t.Swap = &mv.To
 		t.say("promote_queen")
 	}
 	if t.line.InCheck() && t.line.End() == "" {
@@ -474,7 +548,7 @@ func (t *turn) confirmMove() error {
 	return t.advance()
 }
 
-func (t *turn) rejectMove(legal []rules.Move) {
+func (t *turn) rejectMove() {
 	added := t.occ &^ t.Base
 	var wrong *protocol.Square
 	if i := lastPlace(t.events); i >= 0 {
@@ -484,9 +558,8 @@ func (t *turn) rejectMove(legal []rules.Move) {
 			wrong = &sq
 		}
 	}
-	if added == 0 && wrong == nil || t.halfDone(legal) != nil {
-		t.clearIllegal()
-		t.say("not_finished")
+	if added == 0 && wrong == nil || t.halfDone(t.line.Legal()) != nil {
+		t.clearIllegal() // still moving: the lights already show how to go on
 		return
 	}
 	t.Illegal, t.IllegalSq = true, wrong
@@ -526,9 +599,18 @@ func (t *turn) halfDone(legal []rules.Move) *rules.Move {
 	return nil
 }
 
-// ---------------------------------------------------------------- hint, undo, resign
+// ---------------------------------------------------------------- help
 
-func (t *turn) hint() error {
+// help answers a press when nothing has moved: first which piece, then also where to.
+func (t *turn) help() error {
+	t.playerIdle()
+	if t.justSettled() {
+		return nil
+	}
+	if t.Hint != nil {
+		t.Hint.ShowTo = true
+		return nil
+	}
 	uci, err := t.m.Thinker.Hint(t.ctx, t.line.FEN())
 	if err != nil {
 		return fmt.Errorf("hint: %w", err)
@@ -538,65 +620,5 @@ func (t *turn) hint() error {
 			t.Hint = &Hint{From: m.From, To: m.To}
 		}
 	}
-	return nil
-}
-
-// undo takes back moves until it is the player's turn again: one move with two players,
-// usually two against the computer.
-func (t *turn) undo() error {
-	t.Menu = nil
-	n := 1
-	if t.Game.Mode == ModeVsAI {
-		n = 0
-		for i := t.line.Len() - 1; i >= 0 && n == 0; i-- {
-			if mover := []string{rules.White, rules.Black}[i%2]; mover == t.Game.Side {
-				n = t.line.Len() - i
-			}
-		}
-	}
-	if n == 0 || t.line.Len() == 0 {
-		return t.advance() // nothing of the player's to take back
-	}
-	steps := t.Steps
-	if k := len(steps); k > 0 && steps[k-1].Kind == StepOpponent {
-		// This move was only shown, not made on the board yet.
-		steps = steps[:k-1]
-		t.line.Pop()
-		n--
-	}
-	for ; n > 0; n-- {
-		m := t.line.Pop()
-		steps = append(steps, undoStep(m, t.line.Occ()))
-	}
-	t.Game.Moves = t.Game.Moves[:t.line.Len()]
-	if t.occ == t.Base {
-		t.done()
-	}
-	t.clearBoardState()
-	t.Steps = steps
-	t.say("undo_done")
-	return t.advance()
-}
-
-func (t *turn) resign() {
-	t.Game.Loser = t.line.Turn()
-	if t.Game.Mode == ModeVsAI {
-		t.Game.Loser = t.Game.Side
-	}
-	t.Game.Reason = ResultResigned
-	t.endGame(ResultResigned)
-}
-
-// resume continues a stored game after a reboot.
-func (t *turn) resume() error {
-	t.Menu = nil
-	t.Stray = false
-	if len(t.Steps) == 0 && t.occ != t.Base {
-		t.Steps = []Step{{Kind: StepFix, Expected: t.Base}}
-	}
-	if err := t.advance(); err != nil {
-		return err
-	}
-	t.repeatStep()
 	return nil
 }

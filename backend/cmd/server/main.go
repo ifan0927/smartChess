@@ -47,7 +47,13 @@ func run() error {
 	enginePath := flag.String("engine", env("ENGINE", "auto"), "auto, builtin, or the path of a Stockfish binary")
 	aiDelay := flag.Duration("ai-delay", 0, "minimum thinking time of the opponent, e.g. 3s, to try the waiting screens")
 	repo := flag.String("repo", "..", "repository root, for the simulator files (-dev only)")
+	newCards := flag.String("new-cards", "", "print a CARDS value with new random codes for this board, and exit")
 	flag.Parse()
+
+	if *newCards != "" {
+		fmt.Println(httpapi.NewCards(*newCards))
+		return nil
+	}
 
 	if *dev {
 		slog.SetLogLoggerLevel(slog.LevelDebug)
@@ -62,6 +68,14 @@ func run() error {
 	auth, err := authenticator(*dev, os.Getenv("BOARD_TOKENS"))
 	if err != nil {
 		return err
+	}
+	static, err := httpapi.ParseCards(os.Getenv("CARDS"))
+	if err != nil {
+		return err
+	}
+	var cards httpapi.Cards = static
+	if *dev && len(static) == 0 {
+		cards = httpapi.DevCards{}
 	}
 	var st store.Store = store.NewMemory()
 	if *data != "memory" {
@@ -86,7 +100,7 @@ func run() error {
 			PollMS:  500,
 			Now:     time.Now,
 		},
-		Store: st, Auth: auth, Dev: *dev,
+		Store: st, Auth: auth, Cards: cards, Dev: *dev,
 		Origins: strings.FieldsFunc(os.Getenv("CORS_ORIGINS"), func(r rune) bool { return r == ',' || r == ' ' }),
 	}
 	mux := http.NewServeMux()

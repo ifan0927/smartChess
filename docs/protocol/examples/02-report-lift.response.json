@@ -1,2 +1,2 @@
-{"state":"await_player","commit":false,"leds":[{"sq":"e2","c":"#FFFFFF"}],
+{"state":"await_player","commit":false,"leds":[{"sq":"e3","c":"#00FF00"},{"sq":"e4","c":"#00FF00"}],
  "game":{"id":"g_20261213_01","fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","side":"w","mode":"vs_ai","level":1}}

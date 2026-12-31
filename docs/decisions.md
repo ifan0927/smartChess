@@ -18,10 +18,16 @@
   Firestore later). The state is loaded and saved on every request.
 - Draws by threefold repetition and the fifty-move rule end the game automatically.
 - Opponent: Stockfish when installed, otherwise a small built-in engine (also the fallback).
-- No knob (accepted 2026-12-26): menus before a game are picked by placing a piece on a lit
-  square, the in-game menu works with the confirm button alone (press / 1 s hold). Volume and
-  brightness use defaults until the parents' web page. Knob inputs stay in the protocol.
-  Every option of a menu has its own color, see `led-colors.md` (basis for the printed guide).
+- No knob (accepted 2026-12-26). Volume and brightness use defaults until the parents' web page.
+- Simpler play flow for a child (I-Fan, 2026-12-31), replaces the menus of 2026-12-26:
+  - Every power-on is a new game; a network loss still continues the game (resync).
+  - A press confirms every move, no automatic acceptance. One button, no long press.
+  - No menus: the opponent comes from a character card, everything else from the pieces
+    (`protocol/README.md` §4.2). No resign, no "normal" level, no grandparent mode.
+  - Three LED colors, see `led-colors.md` (basis for the printed guide). Legal squares light
+    up in every mode.
+- Character cards (I-Fan, 2026-12-31): read by the parents' phones (NFC, web page of the
+  backend), not wired to the board. A separate reader may follow and use the same endpoint.
 
 ## Open
 - [ ] Firmware framework (Arduino / ESP-IDF / PlatformIO / other)

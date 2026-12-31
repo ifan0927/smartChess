@@ -1,7 +1,8 @@
 # Board <-> backend protocol (v1)
 
 Status: **v1, agreed 2026-12-13**; amended 2026-12-25 with the first backend
-(resync, sync detection, promotion swap, button meanings; all additive, `proto` stays 1).
+(resync, sync detection, promotion swap, button meanings) and 2026-12-31 with the simpler
+play flow (no menus, no resume; message formats unchanged, `proto` stays 1).
 Any change here must be mirrored in `firmware/` and `backend/` in the same PR,
 and in the browser board simulator.
 
@@ -14,7 +15,7 @@ Related files:
 
 ## 1. Design rules
 
-1. **Board is dumb I/O.** Rules, menus and the game state machine live in the backend.
+1. **Board is dumb I/O.** Rules and the game state machine live in the backend.
 2. **Board always sends full state** (`occ` + all events since the last commit), never diffs.
 3. **Backend always returns a full LED frame.** Squares not listed are off. Receiving the
    same response twice gives the same result.
@@ -62,13 +63,14 @@ after a `409` or an offline spell.
 | `fw` | Firmware version |
 | `voice_pack` | Version of the system voice catalog burned into flash (`system-voices.md`) |
 | `boot_id` | Random id generated at each boot (8+ hex chars). Scopes `seq` |
-| `occ` | Current occupancy, so the backend can resume a game or start setup guidance |
+| `occ` | Current occupancy, so the backend can start a game or setup guidance |
 | `reason` | Optional. `"boot"` (default): first `/hello` after power-on. `"resync"`: this boot already had a successful `/hello` |
 
 Response: a normal [Response](#5-response) describing the current screen
-(resume prompt, menu, setup guidance, or the game in progress).
-- `boot`: greeting, then the resume prompt or the mode menu.
-- `resync`: the screen the player was on, without greeting or prompt.
+(setup guidance or the game).
+- `boot`: greeting, then **always a new game**: setup guidance, or the game itself if all
+  pieces already stand on the start position. An unfinished game is dropped.
+- `resync`: the screen the player was on, without greeting. The game goes on.
 
 `commit` has no meaning in a `/hello` response, because the request carries no events. The
 board keeps its event buffer and, if it is not empty, sends a `report` right away. `seq`
@@ -77,7 +79,7 @@ received that response) by their `t`.
 
 ### 4.2 `POST /v1/report`
 
-Sent on **every** change: a debounced lift/place, a button press, a knob rotation, or
+Sent on **every** change: a debounced lift/place, a button press, or
 when `poll_ms` asks for it.
 
 ```json
@@ -98,16 +100,29 @@ when `poll_ms` asks for it.
 The confirm button is just `{"src":"clock","event":"press"}`; there is no separate
 "move" endpoint.
 
-What the buttons do is decided by the backend:
+What the button does is decided by the backend. A held button (`long`: after 1 s, while
+still held, no `press` follows) means the same as a short one.
 
-| Input | Menu before a game | In-game menu | Setup | During a game | Game over |
-|---|---|---|---|---|---|
-| piece placed on a lit square | Move the cursor there | – (moving any piece closes the menu) | – | – | – |
-| clock press | Select | Next option | Start (when complete) | Confirm the move; while pieces have to be moved for the backend: "done", or repeat the instruction | Back to the menu |
-| clock long (held 1 s, sent while still held; no `press` follows) | One level back | Select | Back to the menu | Open the in-game menu | – |
+| Situation | Press |
+|---|---|
+| The player has moved a piece | Confirm the move |
+| Nothing has moved | Help: first press = which piece, second = also where to |
+| Setup | Repeat the instruction. The game starts by itself |
+| Opponent's move to be made on the board | Not needed. Repeats the instruction, or settles it if an event was missed |
+| Game over | Setup of the next game |
 
-The board needs no knob. The knob inputs stay in the protocol for boards that have one:
-rotate moves the cursor, press selects (during a game: opens the menu), long goes back.
+A press within 3 s after the board went on by itself (game started, opponent's move made,
+move taken back) means "done" and does nothing, once.
+
+The knob inputs stay in the schema for old firmware; the backend ignores them.
+
+What the pieces do, without a press:
+
+| Action | Result |
+|---|---|
+| All 32 pieces on the start squares, at any time | New game (unless a legal move leads there) |
+| Before the first move: black king lifted and put back, nothing else | The player takes black and the computer starts; again = back to white |
+| Pieces put back as they were before the player's last move | That move is taken back, together with the computer's answer. If the answer was not made on the board yet, only the own piece goes back |
 
 **Idempotency.** The backend stores the last `(boot_id, seq)` and its response.
 - Same `(boot_id, seq)` again → return the stored response, do nothing else.
@@ -123,7 +138,24 @@ Fetches an AI voice line (LLM + TTS) referenced by `{"ai":"<id>"}` in a response
 - `204` – not ready in time or generation failed: skip it.
 - `404` – unknown id: skip it.
 
-### 4.4 Later (not in v1)
+### 4.4 Character cards: `GET` and `POST /c/{code}`
+
+Not used by the board. A card (NFC tag or QR code) holds the address
+`https://<backend>/c/<code>`; it chooses the opponent of one board.
+
+- `GET` shows a page and changes nothing, because messengers and browsers fetch links for
+  previews. The page sends the `POST` itself.
+- `POST` (no body) selects the opponent: `200 {"opponent":"easy","applies":"now"}`.
+  `applies` is `"next_game"` if the running game already has moves. `404` = unknown or
+  disabled code. A card reader can use the same `POST`.
+- The code is the only credential: at least 20 random characters. It can change the opponent
+  and nothing else, and is disabled by removing it from the backend's configuration.
+
+The board learns about it from its next `report`. While nobody has made the first move the
+backend sets `poll_ms: 2000`, until the board was left alone for 10 minutes. The opponent
+stays until another card is used; the first one is `easy`.
+
+### 4.5 Later (not in v1)
 - `POST /v1/games` – upload games played offline (PGN).
 - Firmware OTA: an optional `fw_update` field in the `/hello` response.
 
@@ -137,12 +169,12 @@ apply; `voice` and `anim:"celebrate"` are one-shot and only sent at the transiti
 {
   "state": "await_opponent_sync",
   "commit": true,
-  "leds": [{"sq":"e7","c":"#FFB000"},{"sq":"e5","c":"#FFB000","fx":"blink"}],
+  "leds": [{"sq":"e7","c":"#0080FF"},{"sq":"e5","c":"#0080FF","fx":"blink"}],
   "voice": [{"sys":"opponent_moved"},{"ai":"v_123"}],
   "anim": null,
   "poll_ms": null,
   "game": {"id":"g_20261213_01","fen":"rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",
-           "side":"w","mode":"vs_ai","level":2},
+           "side":"w","mode":"vs_ai","level":1},
   "settings": null
 }
 ```
@@ -154,41 +186,33 @@ apply; `voice` and `anim:"celebrate"` are one-shot and only sent at the transiti
 | `leds` | yes | Full frame. `fx`: `"solid"` (default) or `"blink"`. Squares not listed are off |
 | `voice` | no | Ordered list of clips: `{"sys":"<key>"}` (pre-recorded, see `system-voices.md`) or `{"ai":"<id>"}` (fetch via `/v1/voice/{id}`). **Present** → stop whatever is playing and play this list. **Absent / null** → leave current playback alone. `[]` → stop playback |
 | `anim` | no | Built-in firmware animation, played instead of `leds` until done: `"celebrate"` (one-shot, then show `leds`), `"thinking"` (loops until the next response) |
-| `poll_ms` | no | If set, the board sends a `report` with no new input after this many ms even if nothing changed (e.g. AI still thinking). Absent = don't poll |
-| `game` | no | Current game, `null` when no game is active. `side` = the side the player at the board controls (`"w"`/`"b"`; `two_player`: the side to move; `grandparent`: the assisted side). `mode` = `"vs_ai"` / `"two_player"` / `"grandparent"`. `level` = difficulty index. Used for offline takeover |
+| `poll_ms` | no | If set, the board sends a `report` with no new input after this many ms even if nothing changed (e.g. AI still thinking, or waiting for a character card before the first move, §4.4). Absent = don't poll |
+| `game` | no | Current game, `null` when no game is active. `side` = the side the player at the board controls (`"w"`/`"b"`; `two_player`: the side to move). `mode` = `"vs_ai"` / `"two_player"`. `level` = 0 easy, 1 strong. Used for offline takeover |
 | `settings` | no | `{"volume":0-10,"brightness":0-100}`. Absent = unchanged. Firmware stores them in NVS |
 
 ## 6. States
 
 | State | Meaning |
 |---|---|
-| `menu` | Choosing resume / mode / level / side with a piece, or the in-game menu (back, hint, undo, resign, new game) with the button. One lit square per option, the cursor blinks, voice reads it |
-| `setup` | Guiding the initial setup: green = piece missing, red = square should be empty |
-| `await_player` | Player's turn. A lifted piece is lit; legal targets too in `two_player` and for the assisted side in `grandparent`. Confirm submits the move |
+| `setup` | Guiding the initial setup: green = piece missing, blinking red = square should be empty. The game starts when it is complete |
+| `await_player` | Player's turn. The legal squares of a lifted piece are green. A press confirms the move |
 | `opponent_thinking` | Engine still computing; response carries `poll_ms` and usually `anim:"thinking"` |
-| `await_opponent_sync` | Opponent move shown on LEDs; waiting for the player to move it physically. Detected automatically from `occ` + `events`, no confirm needed (see below) |
-| `out_of_sync` | Physical board differs from the expected position (knocked piece, wrong move during sync, after undo). Red/green guidance until it matches. After an undo: the move to take back in amber (solid = piece to move, blinking = where to), then green blinking for a captured piece to bring back |
-| `promotion_select` | Reserved for later. v1 always promotes to a queen (voice `promote_queen`) |
-| `game_over` | Checkmate / draw / resign. Confirm returns to `menu` |
+| `await_opponent_sync` | Opponent move shown: blue = piece to move, blinking blue = where to. A piece to be captured blinks red first. Detected automatically from `occ` + `events` (see below) |
+| `out_of_sync` | Other pieces are out of place while the opponent's move waits (knocked over, wrong piece moved). Green/red guidance to the position after that move |
+| `menu`, `promotion_select` | Reserved, not sent. v1 always promotes to a queen (voice `promote_queen`) |
+| `game_over` | Checkmate or draw. Moving a piece or a press leads to `setup` |
 
 **Captures need events.** With the opponent's capture, lifting the capturing piece already
 gives the expected `occ` (origin empty, target still occupied). The backend therefore waits
 for a `place` on the target *after* the `lift` of the origin. The same rule picks the victim
 of the player's own capture. If an event was missed, a clock press with a matching `occ`
-settles it for the opponent's move and undo.
+settles it for the opponent's move.
 
 **Promotion.** Swapping the pawn for a queen on the promotion square is not `out_of_sync`,
 even though the backend is already waiting for the opponent's move.
 
-**Piece menus** light one *empty* square per option, each in its own color (`../led-colors.md`): b, d, f on the
-first free rank of 4, 5, 3, 6, or any empty squares when the board is still full of pieces
-after a game. Any piece may be used, also one from the box. Confirming without placing one
-takes the first option. The piece goes back afterwards: setup or `out_of_sync` shows where.
-
-**The in-game menu** starts on "back", so a long press by accident can be undone by another
-one. Resign and new game ask once more, again starting on "back".
-
-**Menus during a game** answer `commit:false`, so a move in progress survives them.
+**Takeback.** Every square whose piece changes back needs a `place` event, so that two
+swapped pieces do not pass as the old position. A legal move always wins over a takeback.
 
 An illegal move is **not** an error: `200`, `state` stays `await_player`, `commit:false`,
 red LEDs and `{"sys":"illegal_move"}`.

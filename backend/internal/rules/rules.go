@@ -74,12 +74,26 @@ func (l *Line) Play(uci string) error {
 	return fmt.Errorf("illegal move %q in %s", uci, l.FEN())
 }
 
-// Pop takes back the last move and returns it.
-func (l *Line) Pop() Move {
-	m := l.moves[len(l.moves)-1]
-	l.moves = l.moves[:len(l.moves)-1]
-	l.positions = l.positions[:len(l.positions)-1]
-	return m
+// At returns the game as it was after the first n moves. Playing on either
+// one leaves the other unchanged.
+func (l *Line) At(n int) *Line {
+	return &Line{positions: l.positions[: n+1 : n+1], moves: l.moves[:n:n]}
+}
+
+// MoveAt returns move i, counted from 0.
+func (l *Line) MoveAt(i int) Move { return l.moves[i] }
+
+// Replaced returns the squares where position n has a piece that a later position m does
+// not have there: the squares a player must put something on to go back from m to n.
+func (l *Line) Replaced(n, m int) protocol.Occ {
+	was, is := l.positions[n].Board(), l.positions[m].Board()
+	var o protocol.Occ
+	for sq, p := range was.SquareMap() {
+		if is.Piece(sq) != p {
+			o |= protocol.Square(sq).Bit()
+		}
+	}
+	return o
 }
 
 // Len is the number of moves played.

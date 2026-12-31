@@ -74,12 +74,11 @@ type board struct {
 	pieces map[protocol.Square]chess.Piece
 	events []protocol.Event
 	boot   string
-	clock  int64 // ms since boot
-	// The piece used to pick menu options: where it is and where it belongs.
-	token, home string
-	seq         int64
-	last        protocol.Response
-	raw         []byte
+	clock  int64     // ms since boot
+	now    time.Time // the backend's clock, 5 s later at every request
+	seq    int64
+	last   protocol.Response
+	raw    []byte
 }
 
 var schemas = func() map[string]*jsonschema.Schema {
@@ -101,10 +100,10 @@ var schemas = func() map[string]*jsonschema.Schema {
 }()
 
 func newBoard(t *testing.T) *board {
-	b := &board{t: t, ai: &script{}, pieces: startPieces(), boot: "abcd1234"}
+	b := &board{t: t, ai: &script{}, pieces: startPieces(), boot: "abcd1234", now: time.Unix(1.8e9, 0)}
 	b.srv = &Server{
-		Machine: &game.Machine{Thinker: b.ai, PollMS: 500, Now: func() time.Time { return time.Unix(1.8e9, 0) }},
-		Store:   store.NewMemory(), Auth: DevToken("dev"), Dev: true,
+		Machine: &game.Machine{Thinker: b.ai, PollMS: 500, Now: func() time.Time { return b.now }},
+		Store:   store.NewMemory(), Auth: DevToken("dev"), Dev: true, Cards: DevCards{},
 	}
 	b.h = b.srv.Handler()
 	return b
@@ -188,6 +187,7 @@ func (b *board) move(uci string) {
 
 func (b *board) post(path string, body any) (int, []byte) {
 	b.t.Helper()
+	b.now = b.now.Add(5 * time.Second)
 	j, _ := json.Marshal(body)
 	name := strings.TrimPrefix(path, "/v1/") + ".request"
 	b.validate(name, j)
@@ -260,61 +260,21 @@ func (b *board) report(in *protocol.Input) {
 }
 
 func (b *board) press() { b.t.Helper(); b.report(&protocol.Input{Src: "clock", Event: "press"}) }
-func (b *board) knob()  { b.t.Helper(); b.report(&protocol.Input{Src: "knob", Event: "press"}) }
-func (b *board) hold()  { b.t.Helper(); b.report(&protocol.Input{Src: "clock", Event: "long"}) }
-func (b *board) rotate(d int) {
-	b.t.Helper()
-	b.report(&protocol.Input{Src: "knob", Event: "rotate", Delta: d})
-}
 
-// choose picks a menu option the way the player does: with a piece on the lit squares
-// before a game, with the button alone during one.
-func (b *board) choose(key string) {
-	b.t.Helper()
-	if k := b.state().Menu.Kind; k == "ingame" || k == "confirm" {
-		for range 6 {
-			if slices.Contains(b.voice(), key) {
-				b.hold()
-				return
-			}
-			b.press()
-		}
-		b.t.Fatalf("menu option %s not found", key)
-	}
-	if !slices.Contains(b.voice(), key) {
-		b.pick(key)
-	}
-	b.press()
-}
+// quickPress is a press right after the last response.
+func (b *board) quickPress() { b.t.Helper(); b.now = b.now.Add(-4 * time.Second); b.press() }
 
-// pick walks one piece over the lit squares until the option is announced.
-func (b *board) pick(key string) {
+// tap uses a character card.
+func (b *board) tap(opponent string) string {
 	b.t.Helper()
-	leds := b.last.LEDs
-	if b.token == "" {
-		s := b.occ().Squares()[8].String()
-		b.token, b.home = s, s
+	r := httptest.NewRequest("POST", "/c/dev."+opponent+".sim-1", nil)
+	w := httptest.NewRecorder()
+	b.h.ServeHTTP(w, r)
+	var out struct{ Applies string }
+	if err := json.Unmarshal(w.Body.Bytes(), &out); w.Code != 200 || err != nil {
+		b.t.Fatalf("card: %d %s", w.Code, w.Body)
 	}
-	for _, l := range leds {
-		if l.Sq.String() == b.token {
-			continue
-		}
-		b.place(l.Sq.String(), b.lift(b.token))
-		b.token = l.Sq.String()
-		b.report(nil)
-		if slices.Contains(b.voice(), key) {
-			return
-		}
-	}
-	b.t.Fatalf("menu option %s not found", key)
-}
-
-// tokenHome puts the piece used for the menus back.
-func (b *board) tokenHome() {
-	if b.token != b.home {
-		b.place(b.home, b.lift(b.token))
-	}
-	b.token, b.home = "", ""
+	return out.Applies
 }
 
 func (b *board) voice() []string {
@@ -369,24 +329,24 @@ func (b *board) wantSame() {
 	}
 }
 
-func (b *board) start(mode, side string) {
+// start powers the board on with all pieces in place, after choosing the opponent.
+func (b *board) start(opponent, side string) {
 	b.t.Helper()
+	b.tap(opponent)
 	b.hello(protocol.ReasonBoot)
-	b.choose("menu_mode_" + mode)
-	if mode == game.ModeVsAI {
-		b.choose("menu_level_normal")
+	b.want(protocol.StateAwaitPlayer, "hello", "opponent_"+opponent, "game_start")
+	if side == "black" {
+		b.tapKing()
 	}
-	if mode != game.ModeTwoPlayer {
-		b.choose("menu_side_" + side)
-	}
-	if b.token != b.home {
-		b.want(protocol.StateSetup, "setup_start")
-		b.tokenHome()
-		b.report(nil)
-	}
-	b.token, b.home = "", ""
-	b.want(protocol.StateSetup, "setup_ready")
-	b.press()
+}
+
+// tapKing picks up the black king and puts it back.
+func (b *board) tapKing() {
+	b.t.Helper()
+	k := b.lift("e8")
+	b.report(nil)
+	b.place("e8", k)
+	b.report(nil)
 }
 
 // play makes and confirms alternating moves in a two-player game.

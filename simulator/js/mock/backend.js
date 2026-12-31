@@ -1,6 +1,6 @@
 // In-browser mock of the Go backend (protocol v1, docs/protocol/README.md), for working on
 // the simulator without running Go. The reference implementation is backend/; the mock is
-// simpler and does not follow every rule. Its own choices are marked "MOCK CHOICE".
+// simpler and does not follow every rule (see simulator/README.md).
 
 import { Chess } from '../../vendor/chess.js';
 import {
@@ -8,41 +8,46 @@ import {
 } from '../occ.js';
 import { pickMove } from './engine.js';
 
-const C = {
-  AMBER: '#FFB000', GREEN: '#00FF00', RED: '#FF0000', WHITE: '#FFFFFF', BLUE: '#0080FF', DIM: '#404040',
-};
+const C = { GREEN: '#00FF00', RED: '#FF0000', BLUE: '#0080FF' };
 
-const MENUS = {
-  resume: ['menu_resume', 'menu_new_game'],
-  mode: ['menu_mode_vs_ai', 'menu_mode_two_player', 'menu_mode_grandparent'],
-  level: ['menu_level_easy', 'menu_level_normal', 'menu_level_hard'],
-  side: ['menu_side_white', 'menu_side_black'],
+export const OPPONENTS = {
+  easy: { mode: 'vs_ai', level: 0 },
+  strong: { mode: 'vs_ai', level: 1 },
+  family: { mode: 'two_player', level: 0 },
 };
-const MENU_ROW = 4; // options are shown on rank 4, starting at file a
 
 const AI_LINES = {
   capture: ['嘿嘿，這顆棋子我收下了！', '吃掉囉！你要小心一點喔。'],
   check: ['將軍！看你怎麼逃～', '你的國王有危險囉！'],
-  normal: ['換你了，好好想一想。', '這步棋我想了很久喔。', '嗯……這樣走應該不錯。'],
+  normal: ['好好想一想。', '這步棋我想了很久喔。', '嗯……這樣走應該不錯。'],
 };
 
 export const DEFAULT_CONFIG = {
   aiThinkMs: 300, // >= thinkThresholdMs -> opponent_thinking + poll_ms
   thinkThresholdMs: 1000,
   pollMs: 500,
+  waitPollMs: 2000, // before the first move: a card may choose another opponent
   aiVoiceMs: 2500, // time until an AI voice line is "generated"
   aiVoiceChance: 0.5, // chance of an AI line on a quiet move (captures/checks always talk)
   aiVoiceFail: false, // /voice returns 204
-  yourTurnAfterSync: true, // play sys:your_turn when the AI move is synced
 };
 
 function freshDb() {
   return {
+    v: 2,
     settings: { volume: 6, brightness: 40 },
     gameCounter: 0,
-    game: null, // {id, mode, level, side, moves: [uci], over: null | result}
+    opponent: 'easy',
+    announce: false,
+    phase: 'setup', // setup | play | over
+    game: null, // {id, mode, level, side, moves: [uci], result, reason, loser}
+    base: occToHex(0n), // last occupancy that matched the game (before step)
+    step: null, // the opponent's move while the player still has to make it
+    thinking: null, // {readyAt, uci}
+    stray: false,
+    illegal: null, // LEDs after a rejected move
+    hint: null, // {from, to, showTo}
     session: null, // {bootId, lastSeq, lastResp}
-    ui: { state: 'menu', menu: { kind: 'mode', idx: 0 } },
     voices: {}, // id -> {text, readyAt}
     voiceCounter: 0,
   };
@@ -51,20 +56,16 @@ function freshDb() {
 export class MockBackend {
   /**
    * @param {object} opts
-   * @param {object} [opts.db]        persisted state from a previous run (see snapshot())
+   * @param {object} [opts.db]        persisted state from a previous run
    * @param {object} [opts.config]
    * @param {() => number} [opts.now]
    * @param {() => number} [opts.rand]
    */
   constructor({ db, config, now, rand } = {}) {
-    this.db = db || freshDb();
+    this.db = db?.v === 2 ? db : freshDb();
     this.config = { ...DEFAULT_CONFIG, ...(config || {}) };
     this.now = now || (() => Date.now());
     this.rand = rand || Math.random;
-  }
-
-  snapshot() {
-    return JSON.parse(JSON.stringify(this.db));
   }
 
   // ---------------------------------------------------------------- endpoints
@@ -73,23 +74,7 @@ export class MockBackend {
     if (body.proto !== 1) return err(426, 'proto_unsupported', `proto ${body.proto} not supported`);
     const resync = body.reason === 'resync' && this.db.session;
     this.db.session = { bootId: body.boot_id, lastSeq: 0, lastResp: null };
-    const occ = occFromHex(body.occ);
-    this.#lastOcc = occ;
-    const ui = this.db.ui;
-    ui.thinking = null; // engine work is lost on restart; enterTurn() restarts it
-    if (resync) {
-      const resp = this.#handle(occ, [], null);
-      resp.settings = { ...this.db.settings };
-      return ok(resp);
-    }
-    const g = this.db.game;
-    let resp;
-    if (g && !g.over) {
-      resp = this.#enterMenu('resume', ['hello', 'resume_ask']);
-    } else {
-      resp = this.#enterMenu('mode', ['hello']);
-    }
-    // MOCK CHOICE: occ is only used after the user picks resume / new game.
+    const resp = this.#handle(occFromHex(body.occ), [], null, !resync);
     resp.settings = { ...this.db.settings };
     return ok(resp);
   }
@@ -99,10 +84,17 @@ export class MockBackend {
     if (!s || s.bootId !== body.boot_id) return err(409, 'need_hello', `no /hello for boot ${body.boot_id}`);
     if (body.seq === s.lastSeq && s.lastResp) return ok(clone(s.lastResp));
     if (body.seq < s.lastSeq) return err(409, 'stale_seq', `seq ${body.seq} < last seen ${s.lastSeq} for boot ${s.bootId}`);
-    const resp = this.#handle(occFromHex(body.occ), body.events || [], body.input || null);
+    const resp = this.#handle(occFromHex(body.occ), body.events || [], body.input || null, false);
     s.lastSeq = body.seq;
     s.lastResp = clone(resp);
     return ok(resp);
+  }
+
+  /** What POST /c/{code} does. Returns 'now' or 'next_game'. */
+  useCard(opponent) {
+    this.db.opponent = opponent;
+    this.db.announce = true;
+    return this.#waiting() ? 'now' : 'next_game';
   }
 
   /** Mock of GET /v1/voice/{id}: returns text instead of WAV, plus how long to hold the request. */
@@ -116,310 +108,174 @@ export class MockBackend {
 
   /** Same shape as GET /v1/debug/game of the Go backend. */
   debugGame() {
-    const g = this.db.game;
-    if (!g) return { game: null };
+    if (!this.db.game) return { game: null };
     const chess = this.#position();
-    return { game: { ...g, result: g.over || '' }, fen: chess.fen(), san: chess.history() };
+    return { game: this.db.game, fen: chess.fen(), san: chess.history() };
   }
 
-  // ---------------------------------------------------------------- dispatch
+  // ---------------------------------------------------------------- one request
 
-  #handle(occ, events, input) {
-    const ui = this.db.ui;
-    this.#lastOcc = occ;
-    switch (ui.state) {
-      case 'menu': return this.#onMenu(occ, events, input);
-      case 'setup': return this.#onSetup(occ, events, input);
-      case 'await_player': return this.#onAwaitPlayer(occ, events, input);
-      case 'opponent_thinking': return this.#onThinking(occ, events, input);
-      case 'await_opponent_sync':
-      case 'out_of_sync': return this.#onSync(occ, events, input);
-      case 'game_over': return this.#onGameOver(occ, events, input);
-      default: throw new Error('unknown state ' + ui.state);
-    }
-  }
-
-  // ---------------------------------------------------------------- menu
-
-  #menuOptions(kind) {
-    if (MENUS[kind]) return MENUS[kind];
-    if (kind === 'ingame') {
-      const mode = this.db.game?.mode;
-      const o = [];
-      if (mode !== 'two_player') o.push('menu_hint');
-      o.push('menu_undo', 'menu_resign', 'menu_volume', 'menu_brightness', 'menu_back');
-      return o;
-    }
-    return [];
-  }
-
-  #enterMenu(kind, prefixVoice = [], commit = true) {
-    const ui = this.db.ui;
-    ui.state = 'menu';
-    ui.menu = { kind, idx: 0 };
-    const opts = this.#menuOptions(kind);
-    const voice = [...prefixVoice];
-    if (opts.length) voice.push(opts[0]);
-    // MOCK CHOICE: value menus have no system voice for numbers (see PR discussion).
-    return this.#resp({ commit, voice: sysList(voice) });
-  }
-
-  #onMenu(occ, events, input) {
-    const ui = this.db.ui;
-    const m = ui.menu;
-    // Inside a running game the move-in-progress events must survive the menu.
-    const commit = !this.#inGame();
-    if (!input) return this.#resp({ commit });
-
-    if (m.kind === 'volume' || m.kind === 'brightness') return this.#onValueMenu(input, commit);
-
-    const opts = this.#menuOptions(m.kind);
-    if (input.src === 'knob' && input.event === 'rotate') {
-      m.idx = (((m.idx + input.delta) % opts.length) + opts.length) % opts.length;
-      return this.#resp({ commit, voice: sysList([opts[m.idx]]) });
-    }
-    if (input.src === 'knob' && input.event === 'long') {
-      if (m.kind === 'ingame') return this.#backToGame(occ, events);
-      return this.#resp({ commit });
-    }
-    if (input.event === 'press') return this.#selectMenu(opts[m.idx], occ, events);
-    return this.#resp({ commit });
-  }
-
-  #onValueMenu(input, commit) {
-    const m = this.db.ui.menu;
-    const st = this.db.settings;
-    if (input.src === 'knob' && input.event === 'rotate') {
-      if (m.kind === 'volume') st.volume = clamp(st.volume + input.delta, 0, 10);
-      else st.brightness = clamp(st.brightness + 10 * input.delta, 0, 100);
-      return this.#resp({ commit, settings: { ...st } });
-    }
-    if (input.event === 'press' || input.event === 'long') {
-      return this.#enterMenu('ingame', [], false);
-    }
-    return this.#resp({ commit });
-  }
-
-  #selectMenu(key, occ, events) {
-    const ui = this.db.ui;
-    ui.draft = ui.draft || {};
-    switch (key) {
-      case 'menu_resume': return this.#resumeGame(occ);
-      case 'menu_new_game': this.db.game = null; return this.#enterMenu('mode');
-      case 'menu_mode_vs_ai': ui.draft = { mode: 'vs_ai' }; return this.#enterMenu('level');
-      case 'menu_mode_two_player': ui.draft = { mode: 'two_player', level: 0, side: 'w' }; return this.#startNewGame(occ);
-      case 'menu_mode_grandparent': ui.draft = { mode: 'grandparent', level: 0 }; return this.#enterMenu('side');
-      case 'menu_level_easy': ui.draft.level = 0; return this.#enterMenu('side');
-      case 'menu_level_normal': ui.draft.level = 1; return this.#enterMenu('side');
-      case 'menu_level_hard': ui.draft.level = 2; return this.#enterMenu('side');
-      case 'menu_side_white': ui.draft.side = 'w'; return this.#startNewGame(occ);
-      case 'menu_side_black': ui.draft.side = 'b'; return this.#startNewGame(occ);
-      case 'menu_hint': {
-        const chess = this.#position();
-        const mv = pickMove(chess, 2, this.rand);
-        ui.hint = mv ? { from: mv.from, to: mv.to } : null;
-        return this.#backToGame(occ, events);
+  #handle(occ, events, input, boot) {
+    const d = this.db;
+    this.occ = occ; this.events = events; this.pressed = input?.src === 'clock';
+    this.out = { commit: false, voice: [], anim: undefined, poll: undefined };
+    if (boot) {
+      this.#say('hello');
+      this.#newGame();
+    } else {
+      if (this.#waiting()) this.#meetOpponent();
+      if (d.phase === 'play') this.#onPlay();
+      else if (d.phase === 'over') {
+        this.out.commit = true;
+        if (this.pressed || occ !== this.#base()) this.#newGame();
+      } else {
+        this.out.commit = true;
+        if (occ === START_OCC) this.#startPlay();
+        else if (this.pressed) this.#say('setup_start');
       }
-      case 'menu_undo': return this.#undo(occ);
-      case 'menu_resign': return this.#gameOver('resigned', true);
-      case 'menu_volume': ui.menu = { kind: 'volume', idx: 0 }; return this.#resp({ commit: false });
-      case 'menu_brightness': ui.menu = { kind: 'brightness', idx: 0 }; return this.#resp({ commit: false });
-      case 'menu_back': return this.#backToGame(occ, events);
-      default: return this.#resp({ commit: true });
     }
+    return this.#response();
   }
 
-  #backToGame(occ, events) {
-    this.db.ui.state = 'await_player';
-    return this.#playerFrame(occ, events, { commit: false });
+  #say(...keys) { this.out.voice.push(...keys.map((k) => ({ sys: k }))); }
+  #base() { return occFromHex(this.db.base); }
+  #waiting() { return this.db.phase !== 'play' || this.db.game.moves.length === 0; }
+
+  /** The current occupancy matches the game. */
+  #settled() {
+    Object.assign(this.db, { base: occToHex(this.occ), step: null, thinking: null, stray: false, illegal: null, hint: null });
+    this.out.commit = true;
   }
 
-  // ---------------------------------------------------------------- setup
+  // ---------------------------------------------------------------- new game
 
-  #startNewGame(occ) {
-    const ui = this.db.ui;
-    const d = ui.draft;
-    this.db.gameCounter += 1;
+  #newGame() {
+    const d = this.db;
+    d.gameCounter += 1;
     const day = new Date(this.now()).toISOString().slice(0, 10).replaceAll('-', '');
-    this.db.game = {
-      id: `g_${day}_${String(this.db.gameCounter).padStart(2, '0')}`,
-      mode: d.mode, level: d.level ?? 0, side: d.side ?? 'w', moves: [], over: null,
-    };
-    ui.state = 'setup';
-    ui.target = occToHex(START_OCC);
-    ui.hint = null;
-    ui.pendingAi = null;
-    ui.setupReady = occ === START_OCC;
-    return this.#resp({ commit: true, voice: sysList([ui.setupReady ? 'setup_ready' : 'setup_start']) });
+    d.game = { id: `g_${day}_${String(d.gameCounter).padStart(2, '0')}`, side: 'w', moves: [], result: '' };
+    d.phase = 'setup';
+    this.#settled();
+    this.#meetOpponent();
+    if (this.occ === START_OCC) this.#startPlay();
+    else this.#say('setup_start');
   }
 
-  #onSetup(occ, events, input) {
-    const ui = this.db.ui;
-    const ready = occ === START_OCC;
-    const wasReady = ui.setupReady;
-    ui.setupReady = ready;
-    if (input && input.src === 'clock' && input.event === 'press') {
-      if (!ready) return this.#resp({ commit: true, voice: sysList(['setup_start']) });
-      ui.physBase = occToHex(occ);
-      return this.#enterTurn(occ, [], true);
-    }
-    const voice = ready && !wasReady ? sysList(['setup_ready']) : undefined;
-    return this.#resp({ commit: true, voice });
+  #startPlay() {
+    this.db.phase = 'play';
+    this.#settled();
+    this.#say('game_start');
   }
 
-  // ---------------------------------------------------------------- player turn
-
-  #onAwaitPlayer(occ, events, input) {
-    if (input && input.src === 'knob' && input.event === 'press') {
-      this.db.ui.ret = 'await_player';
-      return this.#enterMenu('ingame', [], false);
-    }
-    if (input && input.src === 'clock' && input.event === 'press') return this.#confirmMove(occ, events);
-    return this.#playerFrame(occ, events, { commit: false });
+  #meetOpponent() {
+    const d = this.db;
+    if (d.game && !d.game.result) Object.assign(d.game, OPPONENTS[d.opponent]);
+    if (d.announce) this.#say('opponent_' + d.opponent);
+    d.announce = false;
   }
 
-  #confirmMove(occ, events) {
-    const ui = this.db.ui;
-    const base = occFromHex(ui.physBase);
-    const chess = this.#position();
-    if (occ === base) {
-      // Nothing moved (or lifted and put back): drop the noise.
-      return this.#playerFrame(occ, [], { commit: true, voice: sysList(['not_finished']) });
-    }
+  // ---------------------------------------------------------------- play
 
-    const lastLift = (sq) => {
-      for (let i = events.length - 1; i >= 0; i--) if (events[i].sq === sq && events[i].op === 'lift') return i;
-      return -1;
-    };
-    const legal = chess.moves({ verbose: true }).filter((m) => !m.promotion || m.promotion === 'q');
-    const matches = [];
-    for (const m of legal) {
-      chess.move(m);
-      if (occFromChess(chess) === occ) matches.push(m);
-      chess.undo();
+  #onPlay() {
+    const d = this.db;
+    const base = this.#base();
+    if (this.#kingTapped()) {
+      d.game.side = d.game.side === 'w' ? 'b' : 'w';
+      d.game.moves = [];
+      this.#settled();
+      if (d.game.side === 'w') this.#say('game_start');
+      this.#advance();
+      return;
     }
-    if (matches.length === 0) {
-      // Distinguish "piece still in hand" from "illegal move".
-      const added = occToSquares(occ & ~base);
-      const lastPlace = [...events].reverse().find((e) => e.op === 'place');
-      const placedOnOccupied = lastPlace && occHas(base, lastPlace.sq) && occHas(occ, lastPlace.sq) && lastLift(lastPlace.sq) >= 0;
-      if (added.length === 0 && !placedOnOccupied) {
-        return this.#playerFrame(occ, events, { commit: false, voice: sysList(['not_finished']) });
-      }
-      const leds = [];
-      for (const sq of occToSquares(base & ~occ)) leds.push({ sq, c: C.GREEN });
-      for (const sq of added) leds.push({ sq, c: C.RED, fx: 'blink' });
-      if (placedOnOccupied && !added.includes(lastPlace.sq)) leds.push({ sq: lastPlace.sq, c: C.RED, fx: 'blink' });
-      return this.#resp({ commit: false, leds, voice: sysList(['illegal_move']) });
-    }
-    // Several legal moves can give the same occupancy (e.g. Qxd7 vs Qxe7): the destination
-    // is the captured square that was lifted most recently.
-    matches.sort((a, b) => lastLift(b.to) - lastLift(a.to));
-    const mv = matches[0];
-    chess.move(mv);
-    this.db.game.moves.push(mv.from + mv.to + (mv.promotion || ''));
-    ui.physBase = occToHex(occ);
-    ui.hint = null;
-
-    const voice = [];
-    if (mv.promotion) voice.push('promote_queen');
-    if (chess.isGameOver()) return this.#gameOverFromPosition(chess, true, voice);
-    if (chess.inCheck()) voice.push('check');
-    return this.#enterTurn(occ, voice, true);
-  }
-
-  /** After a confirmed physical position: AI's turn or the player's. */
-  #enterTurn(occ, voice, commit, yourTurnCue = false) {
-    const ui = this.db.ui;
-    const chess = this.#position();
-    if (chess.isGameOver()) return this.#gameOverFromPosition(chess, commit, voice);
-    if (this.#aiColor() === chess.turn()) return this.#startAi(chess, voice, commit);
-    ui.state = 'await_player';
-    if (yourTurnCue) voice = [...voice, 'your_turn'];
-    return this.#playerFrame(occ, [], { commit, voice: voice.length ? sysList(voice) : undefined });
-  }
-
-  /** await_player frame: hint + lifted piece (+ legal targets when hints are on). */
-  #playerFrame(occ, events, extra) {
-    const ui = this.db.ui;
-    const leds = [];
-    if (ui.hint) {
-      leds.push({ sq: ui.hint.from, c: C.BLUE, fx: 'blink' }, { sq: ui.hint.to, c: C.BLUE, fx: 'blink' });
-    }
-    const base = occFromHex(ui.physBase);
-    const lift = [...events].reverse().find((e) => e.op === 'lift' && occHas(base, e.sq) && !occHas(occ, e.sq));
-    if (lift) {
-      const chess = this.#position();
-      const p = chess.get(lift.sq);
-      if (p && p.color === chess.turn()) {
-        put(leds, { sq: lift.sq, c: C.WHITE });
-        if (this.#hintsOn(chess)) {
-          for (const m of chess.moves({ square: lift.sq, verbose: true })) put(leds, { sq: m.to, c: C.GREEN });
-        }
+    const mine = !d.step && !this.#opponentToMove();
+    const move = mine && this.occ !== base ? this.#findMove() : null;
+    if (!move && this.occ !== base && (!d.step || this.occ !== occFromHex(d.step.expected))) {
+      if (this.occ === START_OCC) { this.#newGame(); return; }
+      const n = this.#putBack();
+      if (n >= 0) {
+        d.game.moves.length = n;
+        this.#settled();
+        return;
       }
     }
-    return this.#resp({ leds, ...extra });
+    if (mine && this.pressed) {
+      if (this.occ === base) this.#help();
+      else if (move) this.#play(move);
+      else this.#reject();
+      return;
+    }
+    this.#advance();
   }
 
-  #hintsOn(chess) {
+  #opponentToMove() {
     const g = this.db.game;
-    if (g.mode === 'two_player') return true;
-    if (g.mode === 'grandparent') return chess.turn() === g.side;
-    return false;
+    return g.mode === 'vs_ai' && this.#position().turn() !== g.side;
   }
 
-  // ---------------------------------------------------------------- AI turn
-
-  #startAi(chess, voice, commit) {
-    const ui = this.db.ui;
-    const mv = pickMove(chess, this.db.game.level, this.rand);
-    const uci = mv.from + mv.to + (mv.promotion || '');
-    if (this.config.aiThinkMs < this.config.thinkThresholdMs) return this.#showAiMove(uci, voice, commit);
-    ui.state = 'opponent_thinking';
-    ui.thinking = { readyAt: this.now() + this.config.aiThinkMs, uci };
-    return this.#resp({
-      commit, leds: [], anim: 'thinking', poll_ms: this.config.pollMs,
-      voice: voice.length ? sysList(voice) : undefined,
-    });
+  /** The black king, and nothing else, was picked up and put back before the first move. */
+  #kingTapped() {
+    const { game: g, step } = this.db;
+    const early = g.moves.length === 0 || (g.moves.length === 1 && step && g.side === 'b');
+    return g.mode === 'vs_ai' && early && this.occ === START_OCC && this.events.length > 1
+      && this.events.every((e) => e.sq === 'e8');
   }
 
-  #onThinking(occ, events, input) {
-    const ui = this.db.ui;
-    if (!ui.thinking) return this.#enterTurn(occ, [], false);
-    if (this.now() >= ui.thinking.readyAt) {
-      const uci = ui.thinking.uci;
-      ui.thinking = null;
-      return this.#showAiMove(uci, [], false);
+  /** Number of moves left if the pieces stand as before an earlier move of the player, else -1. */
+  #putBack() {
+    const { game: g, step } = this.db;
+    const now = g.moves.length - (step ? 1 : 0);
+    for (let n = now - 1; n >= 0; n--) {
+      const chess = this.#position(n);
+      if ((g.mode !== 'vs_ai' || chess.turn() === g.side) && occFromChess(chess) === this.occ) return n;
     }
-    void input; // MOCK CHOICE: inputs are ignored while the engine thinks
-    return this.#resp({ commit: false, leds: [], anim: 'thinking', poll_ms: this.config.pollMs });
+    return -1;
   }
 
-  #showAiMove(uci, voicePrefix, commit) {
-    const ui = this.db.ui;
+  #advance() {
+    const d = this.db;
+    if (d.step) {
+      if (!this.#stepDone()) { this.#checkStray(); return; }
+      this.#settled();
+    }
     const chess = this.#position();
-    const mv = chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
-    this.db.game.moves.push(uci);
-    const touched = [mv.from, mv.to];
-    if (mv.flags.includes('k')) touched.push(mv.color === 'w' ? 'h1' : 'h8', mv.color === 'w' ? 'f1' : 'f8');
-    if (mv.flags.includes('q')) touched.push(mv.color === 'w' ? 'a1' : 'a8', mv.color === 'w' ? 'd1' : 'd8');
-    if (mv.flags.includes('e')) touched.push(mv.to[0] + mv.from[1]);
-    ui.pendingAi = {
-      uci, from: mv.from, to: mv.to, touched,
-      capture: mv.flags.includes('c'), // normal capture: the "to" square must be lifted and re-placed
-      expected: occToHex(occFromChess(chess)),
-    };
-    ui.state = 'await_opponent_sync';
+    if (chess.isGameOver()) { this.#endGame(chess); return; }
+    if (!this.#opponentToMove()) {
+      if (this.occ === this.#base()) { this.out.commit = true; d.illegal = null; }
+      return;
+    }
+    if (!d.thinking) {
+      const mv = pickMove(chess, d.game.level, this.rand);
+      d.thinking = { readyAt: this.now() + this.config.aiThinkMs, uci: uciOf(mv) };
+    }
+    if (this.config.aiThinkMs >= this.config.thinkThresholdMs && this.now() < d.thinking.readyAt) {
+      this.out.anim = 'thinking';
+      this.out.poll = this.config.pollMs;
+      return;
+    }
+    this.#showAiMove(d.thinking.uci);
+  }
 
-    const voice = sysList([...voicePrefix, 'opponent_moved']);
-    if (mv.promotion) voice.push({ sys: 'promote_queen' });
-    if (chess.inCheck() && !chess.isCheckmate()) voice.push({ sys: 'check' });
-    const kind = mv.captured ? 'capture' : chess.inCheck() ? 'check' : 'normal';
+  #showAiMove(uci) {
+    const d = this.db;
+    const chess = this.#position();
+    const mv = chess.move(fromUci(uci));
+    d.game.moves.push(uci);
+    d.thinking = null;
+    const extra = [];
+    const rank = mv.from[1];
+    if (mv.flags.includes('k')) extra.push('h' + rank, 'f' + rank);
+    if (mv.flags.includes('q')) extra.push('a' + rank, 'd' + rank);
+    if (mv.flags.includes('e')) extra.push(mv.to[0] + rank);
+    d.step = { from: mv.from, to: mv.to, extra, capture: mv.flags.includes('c'), expected: occToHex(occFromChess(chess)) };
+    this.#say('opponent_moved');
+    if (mv.promotion) this.#say('promote_queen');
+    const check = chess.inCheck() && !chess.isCheckmate();
+    if (check) this.#say('check');
+    const kind = mv.captured ? 'capture' : check ? 'check' : 'normal';
     if (kind !== 'normal' || this.rand() < this.config.aiVoiceChance) {
       const lines = AI_LINES[kind];
-      voice.push({ ai: this.#newVoice(lines[Math.floor(this.rand() * lines.length)]) });
+      this.out.voice.push({ ai: this.#newVoice(lines[Math.floor(this.rand() * lines.length)]) });
     }
-    return this.#resp({ commit, leds: this.#syncLeds(occFromHex(ui.physBase)), voice });
   }
 
   #newVoice(text) {
@@ -429,232 +285,157 @@ export class MockBackend {
     return id;
   }
 
-  #syncLeds(occ) {
-    const ui = this.db.ui;
-    const p = ui.pendingAi;
-    const leds = [];
-    if (ui.state === 'out_of_sync' || !p) {
-      const target = occFromHex(p ? p.expected : ui.target);
-      for (const sq of occToSquares(occ & ~target)) leds.push({ sq, c: C.RED, fx: 'blink' });
-      for (const sq of occToSquares(target & ~occ)) leds.push({ sq, c: C.GREEN });
-      return leds;
-    }
-    // Opponent move: from = solid amber, to = blinking amber, extra squares (castling rook,
-    // en passant victim) amber/red.
-    leds.push({ sq: p.from, c: C.AMBER }, { sq: p.to, c: C.AMBER, fx: 'blink' });
-    for (const sq of p.touched.slice(2)) {
-      const target = occFromHex(p.expected);
-      put(leds, { sq, c: occHas(target, sq) ? C.AMBER : C.RED, fx: 'blink' });
-    }
-    return leds;
+  #lastIndex(sq, op) { return this.events.findLastIndex((e) => e.sq === sq && e.op === op); }
+  #landed(from, to) {
+    const lift = this.#lastIndex(from, 'lift');
+    return lift >= 0 && this.#lastIndex(to, 'place') > lift;
   }
 
-  #onSync(occ, events, input) {
-    const ui = this.db.ui;
-    void input; // MOCK CHOICE: buttons do nothing until the board is in sync
-    const p = ui.pendingAi;
-    const target = occFromHex(p ? p.expected : ui.target);
-    let matched = occ === target;
-    if (matched && p && p.capture) {
-      // occ alone cannot tell "AI piece lifted" from "AI piece placed on the captured
-      // square" (both look the same), so require a lift and a later place on "to".
-      let lifted = false; let replaced = false;
-      for (const e of events) {
-        if (e.sq !== p.to) continue;
-        if (e.op === 'lift') { lifted = true; replaced = false; } else if (lifted) replaced = true;
-      }
-      matched = replaced;
-    }
-    if (matched) {
-      ui.physBase = occToHex(occ);
-      ui.pendingAi = null;
-      const chess = this.#position();
-      if (chess.isGameOver()) return this.#gameOverFromPosition(chess, true, []);
-      const cue = this.config.yourTurnAfterSync || ui.state === 'out_of_sync';
-      return this.#enterTurn(occ, [], true, cue);
-    }
-    if (ui.state === 'await_opponent_sync') {
-      const base = occFromHex(ui.physBase);
-      const changed = occToSquares(occ ^ base);
-      if (!changed.every((sq) => p.touched.includes(sq))) {
-        ui.state = 'out_of_sync';
-        return this.#resp({ commit: false, leds: this.#syncLeds(occ), voice: sysList(['out_of_sync']) });
-      }
-    }
-    return this.#resp({ commit: false, leds: this.#syncLeds(occ) });
+  /** occ alone cannot tell "capturing piece in hand" from "captured". */
+  #stepDone() {
+    const s = this.db.step;
+    return this.occ === occFromHex(s.expected) && (!s.capture || this.pressed || this.#landed(s.from, s.to));
   }
 
-  // ---------------------------------------------------------------- resume / undo
-
-  #resumeGame(occ) {
-    const ui = this.db.ui;
-    const target = occFromChess(this.#position());
-    ui.pendingAi = null;
-    ui.hint = null;
-    if (occ === target) {
-      ui.physBase = occToHex(occ);
-      return this.#enterTurn(occ, [], true);
+  #checkStray() {
+    const d = this.db;
+    const fine = [d.step.from, d.step.to, ...d.step.extra];
+    if (!d.stray && !this.pressed) {
+      const own = d.game.moves.at(-2); // may be on its way back
+      if (own) fine.push(own.slice(0, 2), own.slice(2, 4)); else fine.push('e8');
     }
-    ui.state = 'out_of_sync';
-    ui.target = occToHex(target);
-    return this.#resp({ commit: true, leds: this.#syncLeds(occ), voice: sysList(['out_of_sync']) });
+    const stray = occToSquares(this.occ ^ this.#base()).some((sq) => !fine.includes(sq));
+    if (stray && !d.stray) this.#say('out_of_sync');
+    else if (this.pressed) this.#say('opponent_moved');
+    d.stray = stray;
   }
 
-  #undo(occ) {
-    const ui = this.db.ui;
+  // ---------------------------------------------------------------- the player's move
+
+  #findMove() {
+    const chess = this.#position();
+    const found = chess.moves({ verbose: true }).filter((m) => {
+      if (m.promotion && m.promotion !== 'q') return false;
+      chess.move(m);
+      const same = occFromChess(chess) === this.occ;
+      chess.undo();
+      return same && (!m.flags.includes('c') || this.#landed(m.from, m.to));
+    });
+    // A queen may have several victims: the square something was last put on tells.
+    return found.sort((a, b) => this.#lastIndex(b.to, 'place') - this.#lastIndex(a.to, 'place'))[0] || null;
+  }
+
+  #play(mv) {
+    const d = this.db;
+    d.game.moves.push(uciOf(mv));
+    this.#settled();
+    const chess = this.#position();
+    if (mv.promotion) this.#say('promote_queen');
+    if (chess.inCheck() && !chess.isCheckmate()) this.#say('check');
+    this.#advance();
+  }
+
+  #reject() {
+    const base = this.#base();
+    const wrong = occToSquares(this.occ & ~base);
+    const last = this.events.findLast((e) => e.op === 'place');
+    if (last && occHas(base, last.sq) && this.occ !== base && occToSquares(base & ~this.occ).some((sq) => this.#landed(sq, last.sq))) wrong.push(last.sq);
+    if (!wrong.length) return; // the piece is still in hand
+    this.db.illegal = [...diff(this.occ, base), ...wrong.map((sq) => ({ sq, c: C.RED, fx: 'blink' }))];
+    this.#say('illegal_move');
+  }
+
+  /** First press: which piece. Second press: also where to. */
+  #help() {
+    const d = this.db;
+    this.out.commit = true;
+    if (d.hint) { d.hint.showTo = true; return; }
+    const mv = pickMove(this.#position(), 2, this.rand);
+    if (mv) d.hint = { from: mv.from, to: mv.to };
+  }
+
+  #endGame(chess) {
     const g = this.db.game;
-    let n = 1;
-    if (g.mode === 'vs_ai') {
-      // Take back the AI reply and the player's move, so it is the player's turn again.
-      const chess = this.#position();
-      n = chess.turn() === g.side ? 2 : 1;
-    }
-    n = Math.min(n, g.moves.length);
-    if (n === 0) return this.#backToGame(occ, []);
-    g.moves.splice(g.moves.length - n, n);
-    ui.pendingAi = null; ui.thinking = null; ui.hint = null;
-    const target = occFromChess(this.#position());
-    if (occ === target) {
-      ui.physBase = occToHex(occ);
-      return this.#enterTurn(occ, ['undo_done'], true);
-    }
-    ui.state = 'out_of_sync';
-    ui.target = occToHex(target);
-    return this.#resp({ commit: true, leds: this.#syncLeds(occ), voice: sysList(['undo_done']) });
-  }
-
-  // ---------------------------------------------------------------- game over
-
-  #gameOverFromPosition(chess, commit, voicePrefix) {
+    g.result = 'draw';
     if (chess.isCheckmate()) {
-      const loser = chess.turn();
-      const g = this.db.game;
-      const result = g.mode === 'vs_ai' ? (loser === g.side ? 'lose' : 'win') : 'win';
-      return this.#gameOver(result, commit, voicePrefix);
+      g.loser = chess.turn();
+      g.reason = 'checkmate';
+      g.result = g.mode === 'vs_ai' && g.loser === g.side ? 'lose' : 'win';
     }
-    return this.#gameOver('draw', commit, voicePrefix);
+    this.db.phase = 'over';
+    this.#settled();
+    this.#say(g.result);
+    if (g.result === 'win') this.out.anim = 'celebrate';
   }
 
-  #gameOver(result, commit, voicePrefix = []) {
-    const ui = this.db.ui;
-    ui.state = 'game_over';
-    ui.pendingAi = null; ui.thinking = null; ui.hint = null;
-    this.db.game.over = result;
-    const resp = this.#resp({ commit, voice: sysList([...voicePrefix, result]) });
-    if (result === 'win') resp.anim = 'celebrate';
-    return resp;
-  }
+  // ---------------------------------------------------------------- response
 
-  #onGameOver(occ, events, input) {
-    if (input && input.event === 'press') {
-      this.db.game = null;
-      return this.#enterMenu('mode');
-    }
-    return this.#resp({ commit: true });
-  }
-
-  // ---------------------------------------------------------------- helpers
-
-  #inGame() {
-    return !!(this.db.game && !this.db.game.over && this.db.ui.menu?.kind !== 'resume');
-  }
-
-  #aiColor() {
-    const g = this.db.game;
-    if (!g || g.mode !== 'vs_ai') return null;
-    return g.side === 'w' ? 'b' : 'w';
-  }
-
-  #position() {
+  #position(n) {
     const chess = new Chess();
-    for (const uci of this.db.game?.moves || []) {
-      chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
-    }
+    for (const uci of (this.db.game?.moves || []).slice(0, n)) chess.move(fromUci(uci));
     return chess;
   }
 
-  #gameJson() {
-    const g = this.db.game;
-    if (!g || g.over) return null;
-    const chess = this.#position();
-    return {
-      id: g.id, fen: chess.fen(),
-      side: g.mode === 'two_player' ? chess.turn() : g.side,
-      mode: g.mode, level: g.level,
-    };
+  #state() {
+    const d = this.db;
+    if (d.phase === 'setup') return 'setup';
+    if (d.phase === 'over') return 'game_over';
+    if (d.step) return d.stray ? 'out_of_sync' : 'await_opponent_sync';
+    return this.#opponentToMove() ? 'opponent_thinking' : 'await_player';
   }
 
-  #menuLeds() {
-    const m = this.db.ui.menu;
+  #leds(state) {
+    const d = this.db;
+    if (state === 'setup') return diff(this.occ, START_OCC);
+    if (state === 'out_of_sync') return diff(this.occ, occFromHex(d.step.expected));
     const leds = [];
-    const files = 'abcdefgh';
-    if (m.kind === 'volume' || m.kind === 'brightness') {
-      const v = m.kind === 'volume' ? this.db.settings.volume / 10 : this.db.settings.brightness / 100;
-      const lit = Math.round(v * 8);
-      for (let i = 0; i < lit; i++) leds.push({ sq: files[i] + MENU_ROW, c: C.GREEN, fx: i === lit - 1 ? 'blink' : 'solid' });
+    if (state === 'await_opponent_sync') {
+      const s = d.step;
+      const victim = s.capture && this.#lastIndex(s.to, 'lift') < 0;
+      put(leds, { sq: s.from, c: C.BLUE });
+      put(leds, { sq: s.to, c: victim ? C.RED : C.BLUE, fx: 'blink' });
+      if (s.extra.length === 1) put(leds, { sq: s.extra[0], c: C.RED, fx: 'blink' });
+      if (s.extra.length === 2) { put(leds, { sq: s.extra[0], c: C.BLUE }); put(leds, { sq: s.extra[1], c: C.BLUE, fx: 'blink' }); }
       return leds;
     }
-    const opts = this.#menuOptions(m.kind);
-    opts.forEach((_, i) => {
-      leds.push(i === m.idx ? { sq: files[i] + MENU_ROW, c: C.AMBER, fx: 'blink' } : { sq: files[i] + MENU_ROW, c: C.DIM });
-    });
-    return leds;
-  }
-
-  #setupLeds(occ) {
-    const leds = [];
-    if (occ === START_OCC) {
-      for (const sq of occToSquares(START_OCC)) leds.push({ sq, c: C.GREEN });
-      return leds;
-    }
-    for (const sq of occToSquares(START_OCC & ~occ)) leds.push({ sq, c: C.GREEN });
-    for (const sq of occToSquares(occ & ~START_OCC)) leds.push({ sq, c: C.RED, fx: 'blink' });
-    return leds;
-  }
-
-  #gameOverLeds() {
-    const g = this.db.game;
-    if (!g) return [];
+    if (state !== 'await_player') return leds;
     const chess = this.#position();
-    const leds = [];
-    for (const row of chess.board()) {
-      for (const p of row) {
-        if (!p || p.type !== 'k') continue;
-        let c = C.AMBER;
-        if (g.over === 'win' || g.over === 'lose' || g.over === 'resigned') {
-          const loser = g.over === 'resigned' ? g.side : chess.turn();
-          c = p.color === loser ? C.RED : C.GREEN;
-        }
-        leds.push({ sq: p.square, c, fx: 'blink' });
-      }
+    if (chess.inCheck()) put(leds, { sq: chess.findPiece({ type: 'k', color: chess.turn() })[0], c: C.RED });
+    if (d.illegal) { d.illegal.forEach((l) => put(leds, l)); return leds; }
+    const base = this.#base();
+    const lift = this.events.findLast((e) => e.op === 'lift' && occHas(base, e.sq) && !occHas(this.occ, e.sq)
+      && chess.get(e.sq)?.color === chess.turn());
+    if (lift) for (const m of chess.moves({ square: lift.sq, verbose: true })) put(leds, { sq: m.to, c: C.GREEN });
+    if (d.hint) {
+      put(leds, d.hint.showTo ? { sq: d.hint.from, c: C.BLUE } : { sq: d.hint.from, c: C.BLUE, fx: 'blink' });
+      if (d.hint.showTo) put(leds, { sq: d.hint.to, c: C.BLUE, fx: 'blink' });
     }
     return leds;
   }
 
-  /** Build a full response. `leds` defaults to the frame of the current state. */
-  #resp({ commit, leds, voice, anim, poll_ms, settings }) {
-    const ui = this.db.ui;
-    if (leds === undefined) {
-      if (ui.state === 'menu') leds = this.#menuLeds();
-      else if (ui.state === 'setup') leds = this.#setupLeds(this.#lastOcc ?? 0n);
-      else if (ui.state === 'game_over') leds = this.#gameOverLeds();
-      else leds = [];
+  #response() {
+    const g = this.db.game;
+    const state = this.#state();
+    const r = { state, commit: this.out.commit, leds: this.#leds(state) };
+    if (this.out.voice.length) r.voice = this.out.voice;
+    if (this.out.anim) r.anim = this.out.anim;
+    const poll = this.out.poll || (this.#waiting() ? this.config.waitPollMs : 0);
+    if (poll) r.poll_ms = poll;
+    r.game = null;
+    if (g && !g.result) {
+      const chess = this.#position();
+      r.game = { id: g.id, fen: chess.fen(), side: g.mode === 'two_player' ? chess.turn() : g.side, mode: g.mode, level: g.level };
     }
-    const r = { state: ui.state, commit, leds };
-    if (voice !== undefined) r.voice = voice;
-    if (anim) r.anim = anim;
-    if (poll_ms) r.poll_ms = poll_ms;
-    r.game = this.#gameJson();
-    if (settings) r.settings = settings;
     return r;
   }
-
-  /** occ of the request being handled, for frames that depend on it (setup). */
-  #lastOcc = null;
 }
 
-function sysList(keys) {
-  return keys.map((k) => ({ sys: k }));
+/** green = piece missing, blinking red = should be empty. */
+function diff(occ, target) {
+  return [
+    ...occToSquares(target & ~occ).map((sq) => ({ sq, c: C.GREEN })),
+    ...occToSquares(occ & ~target).map((sq) => ({ sq, c: C.RED, fx: 'blink' })),
+  ];
 }
 
 function put(leds, led) {
@@ -662,7 +443,8 @@ function put(leds, led) {
   if (i >= 0) leds[i] = led; else leds.push(led);
 }
 
-function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+const uciOf = (m) => m.from + m.to + (m.promotion ? 'q' : '');
+const fromUci = (u) => ({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
 function clone(o) { return JSON.parse(JSON.stringify(o)); }
 function ok(body) { return { status: 200, body }; }
 function err(status, code, message) { return { status, body: { error: { code, message } } }; }

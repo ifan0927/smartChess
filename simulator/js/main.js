@@ -61,7 +61,7 @@ function makeTransport() {
 function mockConfig() {
   return {
     aiThinkMs: cfg.aiThinkMs, aiVoiceMs: cfg.aiVoiceMs, aiVoiceChance: cfg.aiVoiceChance,
-    aiVoiceFail: cfg.aiVoiceFail, yourTurnAfterSync: cfg.yourTurnAfterSync,
+    aiVoiceFail: cfg.aiVoiceFail,
   };
 }
 makeTransport();
@@ -122,8 +122,8 @@ function setupAll() {
 }
 
 /**
- * Put the real pieces where the backend's game has them: makes the opponent's move,
- * restores the board after an undo or takes back a wrong move. The pieces are lifted
+ * Put the real pieces where the backend's game has them: makes the opponent's move or
+ * takes back a wrong move. The pieces are lifted
  * first and placed after the debounce time, like a careful player would.
  */
 let arranging = false;
@@ -135,7 +135,7 @@ async function arrangeLikeGame() {
   arranging = true;
   try {
     const want = piecesFromFen(fen);
-    const lit = new Set(fw.frame.state === 'menu' ? [] : (fw.frame.leds || []).map((l) => l.sq));
+    const lit = new Set((fw.frame.leds || []).map((l) => l.sq));
     const change = SQUARES.filter((sq) => world.pieces[sq] !== want[sq] || (world.pieces[sq] && lit.has(sq)));
     const lifted = change.filter((sq) => world.pieces[sq]);
     const pool = [...world.hand, ...lifted.map((sq) => world.pieces[sq]), ...world.box];
@@ -234,12 +234,7 @@ function holdButton(el, onPress, onLong) {
   el.addEventListener('pointerleave', () => { if (t !== null) { clearTimeout(t); t = null; } });
 }
 const clock = (event) => fw.input({ src: 'clock', event });
-const knob = (event, delta) => fw.input(delta === undefined ? { src: 'knob', event } : { src: 'knob', event, delta });
 holdButton($('clockBtn'), () => clock('press'), () => clock('long'));
-holdButton($('knobPress'), () => knob('press'), () => knob('long'));
-$('knobL').onclick = () => knob('rotate', -1);
-$('knobR').onclick = () => knob('rotate', 1);
-document.querySelector('.knob').addEventListener('wheel', (e) => { e.preventDefault(); knob('rotate', e.deltaY > 0 ? 1 : -1); }, { passive: false });
 let keyHold = null; // {timer} while Enter / space is down
 document.addEventListener('keydown', (e) => {
   if (document.activeElement?.matches('input:not([type=checkbox]), select, textarea')) return;
@@ -250,12 +245,6 @@ document.addEventListener('keydown', (e) => {
     }
     return;
   }
-  if (!knobShown()) return;
-  if (e.key === 'ArrowLeft') knob('rotate', -1);
-  else if (e.key === 'ArrowRight') knob('rotate', 1);
-  else if (e.key === 'ArrowDown') knob('press');
-  else return;
-  e.preventDefault();
 });
 
 document.addEventListener('keyup', (e) => {
@@ -264,10 +253,21 @@ document.addEventListener('keyup', (e) => {
   if (keyHold.timer) { clearTimeout(keyHold.timer); clock('press'); }
   keyHold = null;
 });
-// The mock backend's menus still need the knob.
-const knobShown = () => cfg.showKnob || cfg.backend === 'mock';
-const renderKnob = () => { document.querySelector('.knob').hidden = !knobShown(); };
-renderKnob();
+// Character cards: the phone page of the real backend, or the mock directly.
+document.querySelectorAll('[data-card]').forEach((b) => {
+  b.onclick = () => {
+    const who = b.dataset.card;
+    if (backend) {
+      const applies = backend.useCard(who);
+      save(LS.db, backend.db);
+      flash(applies === 'now' ? '換對手了' : '下一盤換對手');
+    } else if (cfg.boardId.startsWith('sim-')) {
+      window.open(`${cfg.url.replace(/\/$/, '')}/c/dev.${who}.${cfg.boardId}`, '_blank', 'noopener,width=390,height=640');
+    } else {
+      flash('正式的棋盤要用自己的卡片網址');
+    }
+  };
+});
 
 $('btnHandToBox').onclick = () => { world.box.push(...world.hand); world.hand = []; world.sel = -1; saveWorld(); render(); };
 $('btnSetupAll').onclick = setupAll;
@@ -311,7 +311,6 @@ const bind = (id, key, type = 'number') => {
     if (backend) Object.assign(backend.config, mockConfig());
     transport.latencyMs = cfg.latencyMs;
     voice.tts = cfg.tts;
-    renderKnob();
   };
 };
 bind('cfgLatency', 'latencyMs');
@@ -319,9 +318,7 @@ bind('cfgThink', 'aiThinkMs');
 bind('cfgVoiceMs', 'aiVoiceMs');
 bind('cfgVoiceChance', 'aiVoiceChance');
 bind('cfgVoiceFail', 'aiVoiceFail', 'checkbox');
-bind('cfgYourTurn', 'yourTurnAfterSync', 'checkbox');
 bind('cfgTts', 'tts', 'checkbox');
-bind('cfgKnob', 'showKnob', 'checkbox');
 bind('cfgBackend', 'backend', 'text');
 bind('cfgUrl', 'url', 'text');
 bind('cfgBoardId', 'boardId', 'text');
@@ -361,19 +358,12 @@ function addLog(e) {
 
 // ------------------------------------------------------------------ side panel: what is going on
 
-let option = null; // menu option under the cursor (system voice key)
-let menuKind = null; // 'piece' or 'button', from the instructions the backend says
-let complaint = null; // why the last confirm was not accepted
+let complaint = false; // the last move was not accepted
 let gameInfo = null; // {game, fen, san}
 function noteVoice(e) {
   if (e.status !== 200) return;
-  const keys = (e.response.voice || []).map((v) => v.sys).filter((k) => k?.startsWith('menu_'));
   const said = (e.response.voice || []).map((v) => v.sys);
-  if (e.response.commit || said.length) complaint = said.find((k) => k === 'illegal_move' || k === 'not_finished') || null;
-  if (said.includes('pick_by_button') || said.includes('confirm_ask')) menuKind = 'button';
-  else if (said.includes('pick_by_piece')) menuKind = 'piece';
-  if (e.response.state !== 'menu') option = null;
-  else if (keys.length) option = keys.at(-1);
+  if (e.response.commit || said.length) complaint = said.includes('illegal_move');
 }
 
 let refreshing = false; let refreshAgain = false;
@@ -388,11 +378,11 @@ async function refreshGame() {
   renderGame();
 }
 
-const MODES = { vs_ai: '跟電腦下', two_player: '雙人對下', grandparent: '阿公阿嬤模式' };
-const LEVELS = ['簡單', '普通', '困難'];
+const MODES = { vs_ai: '跟電腦下', two_player: '跟家人下' };
+const LEVELS = ['簡單', '厲害'];
 const REASONS = {
   checkmate: '將死', stalemate: '逼和', insufficient_material: '子力不足', threefold_repetition: '同一局面出現三次',
-  fifty_moves: '五十步沒有吃子或動兵', resigned: '認輸',
+  fifty_moves: '五十步沒有吃子或動兵',
 };
 
 function guidance() {
@@ -402,18 +392,16 @@ function guidance() {
   const g = fw.frame.game;
   const turn = g ? PIECE_NAMES[g.fen.split(' ')[1]] : '';
   switch (fw.frame.state) {
-    case 'menu': {
-      const name = `選單，目前選項「${voiceCatalog[option] || '…'}」：`;
-      if (backend) return `${name}轉旋鈕換選項，按確認鍵選定。`;
-      return name + (menuKind === 'button' ? '按一下換下一個，長按選定。直接移動棋子就會關掉選單。'
-        : '把任何一顆棋子放到亮燈的格子換選項，按確認鍵選定，長按回上一層。');
+    case 'setup': return '擺棋：綠燈要放棋子，紅燈要拿走。擺好就會自動開始。';
+    case 'await_player': {
+      const first = g && g.fen.startsWith('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w') && g.mode === 'vs_ai';
+      return `${complaint ? voiceCatalog.illegal_move + ' ' : ''}輪到${turn}：走完按「好了」。還沒動棋子時按 = 幫忙（再按一次會亮要走到哪裡）。`
+        + (first ? '想下黑棋：把黑國王拿起來再放回去。' : '想收回上一步：把棋子放回原位。');
     }
-    case 'setup': return '擺棋：綠燈要放棋子，紅燈要拿走。擺好後按確認鍵開始，長按回選單。';
-    case 'await_player': return `${complaint ? voiceCatalog[complaint] + ' ' : ''}輪到${turn}：移動棋子（吃子要先把對方的棋子拿起來），走完按確認鍵。長按確認鍵開對局選單（悔棋、提示、認輸）。`;
     case 'opponent_thinking': return '電腦思考中…';
-    case 'await_opponent_sync': return '幫電腦走棋：把亮燈的棋子移到閃爍的格子。';
-    case 'out_of_sync': return '照燈號擺回去：綠燈放棋子、紅燈拿走、橘燈移到閃爍的格子。全部擺好還沒過就按確認鍵。';
-    case 'game_over': return '這盤結束了，按確認鍵回選單。';
+    case 'await_opponent_sync': return '幫電腦走棋：閃紅燈的棋子先拿走，再把藍燈的棋子移到閃爍的格子，不用按按鈕。想收回自己剛才那步，把它放回原位就好。';
+    case 'out_of_sync': return '有棋子跑掉了：綠燈要放棋子，紅燈要拿走。擺好還沒過就按「好了」。';
+    case 'game_over': return '這盤結束了。把棋子擺回開局的位置就是新的一盤。';
     default: return '連線中…';
   }
 }
@@ -422,7 +410,7 @@ function renderGame() {
   const el = $('gameInfo');
   const g = gameInfo?.game;
   if (!g) { el.innerHTML = '<span class="muted">還沒有棋局</span>'; $('moves').innerHTML = ''; return; }
-  const mode = MODES[g.mode] + (g.mode === 'vs_ai' ? `（${LEVELS[g.level]}，你下${g.side === 'w' ? '白' : '黑'}棋）` : g.mode === 'grandparent' ? `（輔助${PIECE_NAMES[g.side]}）` : '');
+  const mode = MODES[g.mode] + (g.mode === 'vs_ai' ? `（${LEVELS[g.level]}，你下${g.side === 'w' ? '白' : '黑'}棋）` : '');
   let status = `輪到${PIECE_NAMES[gameInfo.fen.split(' ')[1]]}`;
   if (g.result) {
     const why = REASONS[g.reason] || '';

@@ -2,18 +2,14 @@ package game
 
 import (
 	"github.com/ifan0927/smartchess/backend/internal/protocol"
-	"github.com/ifan0927/smartchess/backend/internal/rules"
 )
 
-// LED colors.
+// LED colors. There are only three, so that a child can remember them.
+// docs/led-colors.md explains them: keep both in sync.
 const (
-	amber  = "#FFB000" // the opponent's move
-	green  = "#00FF00" // put a piece here, legal target
-	red    = "#FF0000" // take this piece away
-	white  = "#FFFFFF" // the piece in the player's hand
-	blue   = "#0080FF" // hint
-	purple = "#A000FF" // menus only
-	pink   = "#FF2080" // menus only
+	green = "#00FF00" // a piece can go here
+	blue  = "#0080FF" // move this piece: the opponent's move or help
+	red   = "#FF0000" // careful: wrong, take it away, king in check
 )
 
 // frame is a full LED frame: one LED per square, the last write wins.
@@ -45,14 +41,12 @@ func (f *frame) diff(occ, target protocol.Occ) {
 
 func (t *turn) protocolState() string {
 	switch {
-	case t.Menu != nil:
-		return protocol.StateMenu
 	case t.Phase == PhaseSetup:
 		return protocol.StateSetup
 	case t.Phase == PhaseOver:
 		return protocol.StateGameOver
-	case len(t.Steps) > 0:
-		if t.Stray || t.Steps[0].Kind != StepOpponent {
+	case t.Step != nil:
+		if t.Stray {
 			return protocol.StateOutOfSync
 		}
 		return protocol.StateAwaitOpponentSync
@@ -67,17 +61,12 @@ func (t *turn) protocolState() string {
 func (t *turn) frame() []protocol.LED {
 	f := &frame{leds: []protocol.LED{}}
 	switch t.protocolState() {
-	case protocol.StateMenu:
-		t.menuFrame(f)
 	case protocol.StateSetup:
-		if t.occ == protocol.StartOcc {
-			for _, sq := range protocol.StartOcc.Squares() {
-				f.set(sq, green, false)
-			}
-		}
 		f.diff(t.occ, protocol.StartOcc)
 	case protocol.StateGameOver:
-		t.overFrame(f)
+		if t.Game.Loser != "" {
+			f.set(t.line.King(t.Game.Loser), red, false)
+		}
 	case protocol.StateAwaitOpponentSync, protocol.StateOutOfSync:
 		t.stepFrame(f)
 	case protocol.StateAwaitPlayer:
@@ -86,36 +75,45 @@ func (t *turn) frame() []protocol.LED {
 	return f.leds
 }
 
+// stepFrame shows the opponent's move, one action at a time.
 func (t *turn) stepFrame(f *frame) {
-	st := t.Steps[0]
+	st := t.Step
 	if t.Stray {
 		f.diff(t.occ, st.Expected)
 		return
 	}
-	f.set(st.From, amber, false)
-	f.set(st.To, amber, true)
-	for _, sq := range st.Extra {
-		if st.Expected.Has(sq) {
-			f.set(sq, amber, true)
-		} else {
-			f.set(sq, red, true)
+	switch {
+	case st.Capture && lastIndex(t.events, st.To, protocol.Lift) < 0:
+		f.set(st.From, blue, false)
+		f.set(st.To, red, true) // take this one away first
+	case len(st.Extra) == 1 && t.occ.Has(st.Extra[0]): // en passant
+		f.set(st.From, blue, false)
+		f.set(st.To, blue, true)
+		f.set(st.Extra[0], red, true)
+	case len(st.Extra) == 2 && !t.occ.Has(st.From) && t.occ.Has(st.To): // castling, king done
+		f.set(st.Extra[0], blue, false)
+		f.set(st.Extra[1], blue, true)
+	default:
+		f.set(st.From, blue, false)
+		f.set(st.To, blue, true)
+	}
+
+	// The player's own last move: a pawn being swapped for a queen, or a takeback.
+	theirs := touches(st.From, st.To, st.Extra)
+	if m := t.ownMove(); m != nil && moveTouches(*m)&theirs == 0 {
+		if t.occ.Has(m.From) {
+			before := t.line.At(t.line.Len() - 2).Occ()
+			mask := moveTouches(*m)
+			f.diff(t.occ&mask, before&mask)
+		} else if !t.occ.Has(m.To) {
+			f.set(m.To, green, false)
 		}
-	}
-	if st.Kind == StepUndo && st.Capture && (!t.occ.Has(st.From) || t.occ.Has(st.To)) {
-		f.set(st.From, green, true) // now bring the captured piece back
-	}
-	if t.Swap != nil && !t.occ.Has(*t.Swap) && st.touches()&t.Swap.Bit() == 0 {
-		f.set(*t.Swap, green, false) // the new queen goes here
 	}
 }
 
 func (t *turn) playerFrame(f *frame) {
 	if t.line.InCheck() {
 		f.set(t.line.King(t.line.Turn()), red, false)
-	}
-	if t.Hint != nil {
-		f.set(t.Hint.From, blue, true)
-		f.set(t.Hint.To, blue, true)
 	}
 	if t.Illegal {
 		f.diff(t.occ, t.Base)
@@ -128,21 +126,24 @@ func (t *turn) playerFrame(f *frame) {
 	if m := t.halfDone(legal); m != nil {
 		// Castling: the rook's squares. En passant: the pawn to take away.
 		if m.Castle {
-			f.set(m.Extra[0], amber, false)
-			f.set(m.Extra[1], amber, true)
+			f.set(m.Extra[0], blue, false)
+			f.set(m.Extra[1], blue, true)
 		} else {
 			f.set(m.Extra[0], red, true)
 		}
 		return
 	}
 	if sq, ok := t.inHand(); ok {
-		f.set(sq, white, false)
-		if t.showsTargets() {
-			for _, m := range legal {
-				if m.From == sq {
-					f.set(m.To, green, false)
-				}
+		for _, m := range legal {
+			if m.From == sq {
+				f.set(m.To, green, false)
 			}
+		}
+	}
+	if t.Hint != nil {
+		f.set(t.Hint.From, blue, !t.Hint.ShowTo)
+		if t.Hint.ShowTo {
+			f.set(t.Hint.To, blue, true)
 		}
 	}
 }
@@ -156,24 +157,6 @@ func (t *turn) inHand() (protocol.Square, bool) {
 		}
 	}
 	return 0, false
-}
-
-// showsTargets: legal squares light up for both players, or for the assisted side only.
-func (t *turn) showsTargets() bool {
-	return t.Game.Mode == ModeTwoPlayer || t.Game.Mode == ModeGrandparent && t.line.Turn() == t.Game.Side
-}
-
-func (t *turn) overFrame(f *frame) {
-	for _, c := range []string{rules.White, rules.Black} {
-		color := amber
-		switch t.Game.Loser {
-		case c:
-			color = red
-		case rules.Other(c):
-			color = green
-		}
-		f.set(t.line.King(c), color, true)
-	}
 }
 
 func (t *turn) gameInfo() *protocol.Game {

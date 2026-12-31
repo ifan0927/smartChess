@@ -65,10 +65,9 @@ main { display: flex; gap: 16px; padding: 12px 16px; align-items: flex-start; fl
 #subtitle.ai #subtitleText { color: #8fd3ff; }
 
 #controls { display: flex; gap: 24px; align-items: flex-end; margin: 8px 0; }
-.knob button { font-size: 20px; width: 48px; height: 48px; border-radius: 50%; }
-.knob button.round { background: #6b5a45; }
+.cards button { font-size: 26px; width: 56px; height: 56px; border-radius: 8px; }
 #clockBtn { width: 120px; height: 56px; border-radius: 28px; background: #a8321e; font-size: 18px; font-weight: bold; border-color: #7a2010; }
-#clockBtn:active, .knob button:active { transform: translateY(2px); }
+#clockBtn:active { transform: translateY(2px); }
 
 #trays .tray { background: var(--panel); border-radius: 6px; padding: 6px 8px; margin: 6px 0; max-width: calc(var(--sq) * 8 + 40px); }
 .pieces { display: flex; flex-wrap: wrap; gap: 2px; min-height: 36px; }

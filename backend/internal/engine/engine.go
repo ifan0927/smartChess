@@ -14,15 +14,14 @@ type Opponent interface {
 	NextMove(ctx context.Context, fen string) (string, error)
 }
 
-// Levels are the difficulty levels of the menu.
+// Levels are the strengths of the computer opponents.
 const (
 	Easy = iota
-	Normal
-	Hard
+	Strong
 	NumLevels
 )
 
-// Set is one opponent per difficulty level plus the engine behind "help me think".
+// Set is one opponent per strength plus the engine behind "help me think".
 type Set struct {
 	Levels [NumLevels]Opponent
 	Hint   Opponent
