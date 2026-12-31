@@ -11,6 +11,9 @@ const (
 	green = "#00FF00" // a piece can go here
 	blue  = "#0080FF" // move this piece: the opponent's move or help
 	red   = "#FF0000" // careful: wrong, take it away, king in check
+
+	// faint green marks the pieces that may move, before the first move.
+	faint = "#003800"
 )
 
 // frame is a full LED frame: one LED per square, the last write wins.
@@ -65,6 +68,12 @@ func (t *turn) protocolState() string {
 // picture no matter which request asked for it.
 func (t *turn) frame() []protocol.LED {
 	f := &frame{leds: []protocol.LED{}}
+	if t.Cue {
+		for sq := range protocol.Square(64) {
+			f.set(sq, green, false)
+		}
+		return f.leds
+	}
 	switch t.protocolState() {
 	case protocol.StateSetup:
 		f.diff(t.occ, protocol.StartOcc)
@@ -130,6 +139,13 @@ func (t *turn) playerFrame(f *frame) {
 			f.set(*t.IllegalSq, red, true)
 		}
 		return
+	}
+	if t.line.Len() == 0 && t.occ == t.Base {
+		for _, sq := range t.occ.Squares() {
+			if t.line.ColorAt(sq) == t.line.Turn() {
+				f.set(sq, faint, false)
+			}
+		}
 	}
 	legal := t.line.Legal()
 	if m := t.halfDone(legal); m != nil {

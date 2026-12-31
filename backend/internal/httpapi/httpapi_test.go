@@ -38,9 +38,22 @@ func TestWholeGameAgainstAI(t *testing.T) {
 	b.place("a1", b.lift("a4"))
 	b.report(nil)
 	b.want("await_player", "game_start") // no press needed
-	if g := b.last.Game; g.Level != 0 || g.Side != "w" || g.Mode != "vs_ai" || len(b.last.LEDs) != 0 {
+	if g := b.last.Game; g.Level != 0 || g.Side != "w" || g.Mode != "vs_ai" {
 		t.Errorf("%s", b.raw)
 	}
+	b.wantCue()
+	b.report(nil)
+	b.want("await_player") // then the pieces that may move glow
+	if len(b.last.LEDs) != 16 || b.led("a1") != "#003800" || b.led("h2") != "#003800" {
+		t.Errorf("%v", b.last.LEDs)
+	}
+	b.lift("e2")
+	b.report(nil)
+	if len(b.last.LEDs) != 2 || b.led("e4") != ledGreen {
+		t.Errorf("%v", b.last.LEDs)
+	}
+	b.place("e2", chess.WhitePawn)
+	b.report(nil)
 
 	// Scholar's mate.
 	b.ai.moves = strings.Fields("e7e5 b8c6 g8f6")
@@ -78,7 +91,7 @@ func TestPlayerBlackLoses(t *testing.T) {
 	b := newBoard(t)
 	b.ai.moves = strings.Fields("e2e4 d1h5 f1c4 h5f7")
 	b.start("easy", "black")
-	b.want("await_opponent_sync", "opponent_moved")
+	b.want("await_opponent_sync") // the start already said who moves
 	b.move("e2e4")
 	b.report(nil)
 	for _, m := range [][2]string{{"e7e5", "d1h5"}, {"b8c6", "f1c4"}, {"g8f6", "h5f7"}} {
@@ -555,13 +568,20 @@ func TestHelp(t *testing.T) {
 	b := newBoard(t)
 	b.start("easy", "white")
 	b.ai.hint = "g1f3"
+	b.quickPress()
+	b.press()
+	if b.state().Hint != nil {
+		t.Error("help is off unless configured")
+	}
+	b.srv.Machine.Help = true
+	b.reboot()
 	b.quickPress() // out of habit, to start the game
-	if len(b.last.LEDs) != 0 {
+	if b.state().Hint != nil {
 		t.Errorf("%v", b.last.LEDs)
 	}
 	b.quickPress() // this one counts
 	b.want("await_player")
-	if b.led("g1") != ledBlue+" blink" || len(b.last.LEDs) != 1 {
+	if b.led("g1") != ledBlue+" blink" || b.led("f3") != "" {
 		t.Errorf("first press: which piece: %v", b.last.LEDs)
 	}
 	b.press()
@@ -594,38 +614,59 @@ func TestHoldingTheButtonIsAPress(t *testing.T) {
 
 func TestChoosingBlack(t *testing.T) {
 	b := newBoard(t)
-	b.ai.moves = []string{"e2e4", "d2d4"}
+	b.ai.moves = strings.Fields("e2e4 d2d4 c2c4")
 	b.start("easy", "black")
-	b.want("await_opponent_sync", "opponent_moved")
-	if b.last.Game.Side != "b" {
+	b.want("await_opponent_sync")
+	if b.last.Game.Side != "b" || b.led("e2") != ledBlue {
 		t.Errorf("%s", b.raw)
 	}
-	b.tapKing() // changed their mind
+	if a := b.side("easy", "w"); a != "now" { // changed their mind
+		t.Error(a)
+	}
+	b.report(nil)
 	b.want("await_player", "game_start")
+	b.wantCue()
 	if b.last.Game.Side != "w" || b.moves() != "" {
 		t.Errorf("%s", b.raw)
 	}
-	b.tapKing()
-	b.want("await_opponent_sync", "opponent_moved")
+	b.side("easy", "b")
+	b.report(nil)
+	b.want("opponent_thinking", "game_start_black")
+	b.wantCue()
+	b.report(nil)
 	b.move("d2d4")
 	b.report(nil)
 	b.want("await_player")
-	b.tapKing() // now it is just a king
-	b.want("await_player")
+	if a := b.side("easy", "w"); a != "next_game" {
+		t.Error(a)
+	}
+	b.report(nil)
 	if b.last.Game.Side != "b" || b.moves() != "d2d4" {
 		t.Errorf("%s", b.raw)
 	}
-
-	// Swapping a misplaced king and queen does not choose a side.
-	b = newBoard(t)
-	b.start("easy", "white")
-	k, q := b.lift("e8"), b.lift("d8")
+	b.move("e7e5")
+	b.press()
+	b.pieces = startPieces()
 	b.report(nil)
-	b.place("d8", q)
+	b.want("await_player", "game_start")
+	if b.last.Game.Side != "w" {
+		t.Errorf("%s", b.raw)
+	}
+
+	// Black stays for the next games, until a card is used again.
+	b.side("easy", "b")
+	b.reboot()
+	b.want("opponent_thinking", "hello", "game_start_black")
+	b.tap("strong")
+	b.report(nil)
+	b.want("await_player", "opponent_strong", "game_start")
+
+	// The king is just a king.
+	k := b.lift("e8")
+	b.report(nil)
 	b.place("e8", k)
 	b.report(nil)
-	b.want("await_player")
-	if b.last.Game.Side != "w" {
+	if b.last.Game.Side != "w" || b.moves() != "" {
 		t.Errorf("%s", b.raw)
 	}
 }
@@ -763,6 +804,7 @@ func TestMissingPieces(t *testing.T) {
 func TestCards(t *testing.T) {
 	b := newBoard(t)
 	b.hello(protocol.ReasonBoot)
+	b.report(nil)
 	if b.last.PollMS != 2000 || b.last.Game.Level != 0 {
 		t.Errorf("%s", b.raw)
 	}
@@ -802,6 +844,7 @@ func TestCards(t *testing.T) {
 	if b.last.Game.Mode != "two_player" {
 		t.Errorf("%s", b.raw)
 	}
+	b.report(nil)
 	b.now = b.now.Add(11 * time.Minute)
 	b.report(nil)
 	if b.last.PollMS != 0 {
@@ -835,6 +878,11 @@ func TestCardPage(t *testing.T) {
 		if w := do(m, "/c/"+code+"x"); w.Code != 404 {
 			t.Errorf("unknown code: %d", w.Code)
 		}
+	}
+	bad := httptest.NewRecorder()
+	b.h.ServeHTTP(bad, httptest.NewRequest("POST", "/c/"+code, strings.NewReader(`{"side":"x"}`)))
+	if bad.Code != 400 {
+		t.Error(bad.Code)
 	}
 	if w := do("GET", "/c/"); w.Code != 200 {
 		t.Error(w.Code)
@@ -880,6 +928,7 @@ func TestResyncStaysOnTheSameScreen(t *testing.T) {
 
 func TestIdempotency(t *testing.T) {
 	b := newBoard(t)
+	b.srv.Machine.Help = true
 	b.start("easy", "white")
 	b.ai.hint = "g1f3"
 	req := b.request(&protocol.Input{Src: "clock", Event: "press"})

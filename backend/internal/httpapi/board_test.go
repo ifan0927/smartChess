@@ -265,9 +265,17 @@ func (b *board) press() { b.t.Helper(); b.report(&protocol.Input{Src: "clock", E
 func (b *board) quickPress() { b.t.Helper(); b.now = b.now.Add(-4 * time.Second); b.press() }
 
 // tap uses a character card.
-func (b *board) tap(opponent string) string {
+func (b *board) tap(opponent string) string { b.t.Helper(); return b.useCard(opponent, "") }
+
+// side presses "white" or "black" on the page of the card.
+func (b *board) side(opponent, side string) string {
 	b.t.Helper()
-	r := httptest.NewRequest("POST", "/c/dev."+opponent+".sim-1", nil)
+	return b.useCard(opponent, `{"side":"`+side+`"}`)
+}
+
+func (b *board) useCard(opponent, body string) string {
+	b.t.Helper()
+	r := httptest.NewRequest("POST", "/c/dev."+opponent+".sim-1", strings.NewReader(body))
 	w := httptest.NewRecorder()
 	b.h.ServeHTTP(w, r)
 	var out struct{ Applies string }
@@ -333,20 +341,23 @@ func (b *board) wantSame() {
 func (b *board) start(opponent, side string) {
 	b.t.Helper()
 	b.tap(opponent)
-	b.hello(protocol.ReasonBoot)
-	b.want(protocol.StateAwaitPlayer, "hello", "opponent_"+opponent, "game_start")
+	state, voice := protocol.StateAwaitPlayer, "game_start"
 	if side == "black" {
-		b.tapKing()
+		b.side(opponent, "b")
+		state, voice = protocol.StateOpponentThinking, "game_start_black"
 	}
+	b.hello(protocol.ReasonBoot)
+	b.want(state, "hello", "opponent_"+opponent, voice)
+	b.wantCue()
+	b.report(nil)
 }
 
-// tapKing picks up the black king and puts it back.
-func (b *board) tapKing() {
+// wantCue checks the whole board says "go".
+func (b *board) wantCue() {
 	b.t.Helper()
-	k := b.lift("e8")
-	b.report(nil)
-	b.place("e8", k)
-	b.report(nil)
+	if len(b.last.LEDs) != 64 || b.led("e4") != ledGreen || b.last.PollMS != 1500 {
+		b.t.Fatalf("no start signal\n%s", b.raw)
+	}
 }
 
 // play makes and confirms alternating moves in a two-player game.

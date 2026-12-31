@@ -106,7 +106,7 @@ still held, no `press` follows) means the same as a short one.
 | Situation | Press |
 |---|---|
 | The player has moved a piece | Confirm the move |
-| Nothing has moved | Help: first press = which piece, second = also where to |
+| Nothing has moved | Nothing. With the backend option `-hints` (off): first press = which piece, second = also where to |
 | Pieces are gone from their squares and nothing else is wrong (still in hand, fallen off, only the captured piece taken away) | Light the squares that lack a piece |
 | Three or more pieces are off their squares in the middle of a game (packing up, board fell over) | Switch between the lights for the start position and the lights for the running game |
 | Setup | Repeat the instruction. The game starts by itself |
@@ -114,7 +114,7 @@ still held, no `press` follows) means the same as a short one.
 | Game over | Setup of the next game |
 
 A press within 3 s after the board went on by itself (game started, opponent's move made,
-move taken back) means "done" and does nothing, once.
+move taken back) means "done" and does not count as asking for a hint.
 
 The knob inputs stay in the schema for old firmware; the backend ignores them.
 
@@ -123,8 +123,12 @@ What the pieces do, without a press:
 | Action | Result |
 |---|---|
 | All 32 pieces on the start squares, at any time | New game (unless a legal move leads there) |
-| Before the first move: black king lifted and put back, nothing else | The player takes black and the computer starts; again = back to white |
 | Pieces put back as they were before the player's last move | That move is taken back, together with the computer's answer. If the answer was not made on the board yet, only the own piece goes back |
+
+**Start signal.** The response that starts a game lights all 64 squares green, says
+`game_start` or `game_start_black` and sets `poll_ms: 1500`. The next one shows the pieces that
+may move in faint green until one is lifted, or the computer's first move if the player has
+black.
 
 **Idempotency.** The backend stores the last `(boot_id, seq)` and its response.
 - Same `(boot_id, seq)` again → return the stored response, do nothing else.
@@ -147,11 +151,13 @@ Not used by the board. A card (NFC tag or QR code) holds the address
 
 - `GET` shows a page and changes nothing, because messengers and browsers fetch links for
   previews. The page sends the `POST` itself.
-- `POST` (no body) selects the opponent: `200 {"opponent":"easy","applies":"now"}`.
-  `applies` is `"next_game"` if the running game already has moves. `404` = unknown or
+- `POST` without a body selects the opponent and gives the player white:
+  `200 {"opponent":"easy","applies":"now"}`. With `{"side":"b"}` (or `"w"`) it also chooses the
+  side, which the page offers as two buttons. `applies` is `"next_game"` if the running game
+  already has moves. The side stays until a card is used again. `404` = unknown or
   disabled code. A card reader can use the same `POST`.
-- The code is the only credential: at least 20 random characters. It can change the opponent
-  and nothing else, and is disabled by removing it from the backend's configuration.
+- The code is the only credential: at least 20 random characters. It can change the opponent and
+  the side and nothing else, and is disabled by removing it from the backend's configuration.
 
 The board learns about it from its next `report`. While nobody has made the first move the
 backend sets `poll_ms: 2000`, until the board was left alone for 10 minutes. The opponent
@@ -241,7 +247,8 @@ The board keeps its current LED frame and overlays a local status effect.
 2. **Debounce** every square: a change counts only after it is stable for ~80 ms.
 3. **Timeouts:** 10 s for `/hello` and `/report` (Cloud Run cold start), 12 s for `/voice`.
    If no response after 0.5 s, show the local "waiting" effect.
-4. **Offline takeover:** after ~30 s of failed retries, play `sys:offline_mode` and
+4. **Offline takeover** (later, not in the first version, see `../decisions.md`; until then the
+   board only plays `sys:offline_mode` and keeps retrying)**:** after ~30 s of failed retries, play `sys:offline_mode` and
    continue locally from the last `game` (fen, side, mode, level). While no local game is
    running, retry `/hello` with `reason:"resync"` every 15 s or so. Button presses made
    offline are not queued. In v1 that game stays

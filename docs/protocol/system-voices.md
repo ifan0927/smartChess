@@ -16,12 +16,13 @@ Rules:
 |---|---|---|
 | `hello` | 嗨！我們來下棋吧！ | Boot greeting (also offline) |
 | `setup_start` | 請照著燈號把棋子擺好。 | Entering `setup`, or a press before it is complete |
-| `game_start` | 擺好了，白棋先走！ | All pieces in place: a new game started. Also when the player goes back to white |
+| `game_start` | （叮！）擺好了，白棋先走！ | A new game started and the player moves first. The recording begins with a chime |
+| `game_start_black` | （叮！）擺好了，我先走，照著燈幫我移棋子。 | A new game started and the computer moves first |
 | `opponent_easy` | 這次跟簡單的對手下。 | After a character card |
 | `opponent_strong` | 這次跟厲害的對手下。 | After a character card |
 | `opponent_family` | 這次跟家人一起下。 | After a character card |
 | `illegal_move` | 這步不能走喔，把棋子放回去再試一次。 | Illegal move |
-| `opponent_moved` | 換我了，照著燈幫我移棋子。 | Opponent move shown |
+| `opponent_moved` | 換我了，照著燈幫我移棋子。 | Opponent move shown, except the first move of a game |
 | `out_of_sync` | 有棋子跑掉了，照燈號擺回去。 | Entering `out_of_sync` |
 | `promote_queen` | 升變成皇后！記得把兵換成皇后喔。 | Promotion (v1 always queen) |
 | `check` | 將軍！ | Check |

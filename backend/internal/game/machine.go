@@ -22,7 +22,10 @@ type Thinker interface {
 type Machine struct {
 	Thinker Thinker
 	PollMS  int
-	Now     func() time.Time
+	// Help makes a press without a move show a suggestion. Off for now: the board should
+	// do less, not more.
+	Help bool
+	Now  func() time.Time
 }
 
 const (
@@ -30,6 +33,8 @@ const (
 	// waitPollFor how long it keeps asking after somebody last touched it.
 	waitPollMS  = 2000
 	waitPollFor = 10 * time.Minute
+	// cueMS is how long the whole board shows that a game starts.
+	cueMS = 1500
 	// settle is how long after the board went on by itself a press still means "done".
 	settle = 3 * time.Second
 	// tidyAt is how many pieces have to be off their squares to look like tidying up. No
@@ -147,6 +152,9 @@ func (m *Machine) newTurn(ctx context.Context, s *State, occ protocol.Occ) (*tur
 	if !ValidOpponent(s.Opponent) {
 		s.Opponent = OpponentEasy
 	}
+	if s.Side != rules.Black {
+		s.Side = rules.White
+	}
 	t := &turn{State: s, m: m, ctx: ctx, occ: occ, events: s.Session.Carry}
 	if s.Game != nil {
 		l, err := rules.Replay(s.Game.Moves)
@@ -170,7 +178,9 @@ func (t *turn) finish(sent []protocol.Event) *protocol.Response {
 	} else {
 		t.Session.Pending = sent
 	}
-	if t.poll == 0 && t.Waiting() && t.m.Now().Sub(t.ActiveAt) < waitPollFor {
+	if t.Cue {
+		t.poll = cueMS
+	} else if t.poll == 0 && t.Waiting() && t.m.Now().Sub(t.ActiveAt) < waitPollFor {
 		t.poll = waitPollMS
 	}
 	r := &protocol.Response{
@@ -193,8 +203,11 @@ func (t *turn) say(keys ...string) { t.voice = append(t.voice, keys...) }
 func (t *turn) done() { t.commit, t.events = true, nil }
 
 func (t *turn) run() error {
-	if t.Waiting() {
-		t.meetOpponent()
+	t.Cue = false
+	if t.Waiting() && (t.Phase != PhasePlay || t.occ == t.Base) {
+		if t.meetOpponent() {
+			return nil
+		}
 	}
 	switch t.Phase {
 	case PhaseSetup:
@@ -223,8 +236,8 @@ func (t *turn) run() error {
 func (t *turn) newGame() {
 	t.GameCounter++
 	t.Game = &Game{
-		ID:   fmt.Sprintf("g_%s_%02d", t.m.Now().UTC().Format("20060102"), t.GameCounter),
-		Side: rules.White, Moves: []string{},
+		ID:    fmt.Sprintf("g_%s_%02d", t.m.Now().UTC().Format("20060102"), t.GameCounter),
+		Moves: []string{},
 	}
 	t.line, _ = rules.Replay(nil)
 	t.Phase = PhaseSetup
@@ -237,23 +250,40 @@ func (t *turn) newGame() {
 	}
 }
 
+// startPlay starts the game. The computer's first move follows with the next request, after
+// the lights that say "ready".
 func (t *turn) startPlay() {
 	t.Phase = PhasePlay
 	t.settled()
-	t.say("game_start")
+	t.Cue = true
+	if t.opponentToMove() {
+		t.say("game_start_black")
+	} else {
+		t.say("game_start")
+	}
 }
 
-// meetOpponent applies the chosen opponent to a game without moves and says who it is
-// after a card was used.
-func (t *turn) meetOpponent() {
-	if t.Game != nil && t.Game.Result == "" {
-		o := opponents[t.Opponent]
-		t.Game.Mode, t.Game.Level = o.mode, o.level
-	}
+// meetOpponent applies the chosen opponent and side to a game without moves, and says who
+// it is after a card was used. It returns true if that started the game again.
+func (t *turn) meetOpponent() bool {
 	if t.Announce {
 		t.say("opponent_" + t.Opponent)
 		t.Announce = false
 	}
+	if t.Game == nil || t.Game.Result != "" {
+		return false
+	}
+	o, side := opponents[t.Opponent], t.Side
+	if o.mode == ModeTwoPlayer {
+		side = rules.White
+	}
+	again := t.Phase == PhasePlay && t.Game.Side != side
+	t.Game.Mode, t.Game.Level, t.Game.Side = o.mode, o.level, side
+	if again {
+		t.line, t.Game.Moves = t.line.At(0), []string{}
+		t.startPlay()
+	}
+	return again
 }
 
 // settled makes the current occupancy the new base.
@@ -279,10 +309,6 @@ func (t *turn) clearIllegal() { t.Illegal, t.IllegalSq, t.Missing = false, nil, 
 // ---------------------------------------------------------------- play
 
 func (t *turn) onPlay() error {
-	if t.kingTapped() {
-		t.switchSides()
-		return t.advance()
-	}
 	myTurn := t.Step == nil && !t.opponentToMove()
 	var move *rules.Move
 	if myTurn && t.occ != t.Base {
@@ -360,35 +386,6 @@ func (t *turn) opponentToMove() bool {
 	return t.Game.Mode == ModeVsAI && t.line.Turn() != t.Game.Side
 }
 
-// canSwitchSides: nobody has moved a piece yet, not even for the opponent.
-func (t *turn) canSwitchSides() bool {
-	return t.Game.Mode == ModeVsAI && t.Base == protocol.StartOcc &&
-		(t.line.Len() == 0 || t.line.Len() == 1 && t.Step != nil && t.Game.Side == rules.Black)
-}
-
-// kingTapped reports whether the black king, and nothing else, was picked up and put back
-// before the first move: that is how a player chooses black.
-func (t *turn) kingTapped() bool {
-	if !t.canSwitchSides() || t.occ != t.Base || !landed(t.events, blackKing, blackKing) {
-		return false
-	}
-	for _, e := range t.events {
-		if e.Sq != blackKing {
-			return false
-		}
-	}
-	return true
-}
-
-func (t *turn) switchSides() {
-	t.Game.Side = rules.Other(t.Game.Side)
-	t.line, t.Game.Moves = t.line.At(0), []string{}
-	t.settled()
-	if t.Game.Side == rules.White {
-		t.say("game_start")
-	}
-}
-
 // putBack recognises a takeback: the pieces stand as they did before an earlier move of
 // the player. It returns the number of moves that remain.
 func (t *turn) putBack() (int, bool) {
@@ -456,7 +453,9 @@ func (t *turn) advance() error {
 		return fmt.Errorf("opponent move: %w", err)
 	}
 	t.Step = &Step{From: mv.From, To: mv.To, Extra: mv.Extra, Capture: mv.Capture, Expected: t.line.Occ()}
-	t.say("opponent_moved")
+	if t.line.Len() > 1 { // the start already said so
+		t.say("opponent_moved")
+	}
 	if mv.Promotion {
 		t.say("promote_queen")
 	}
@@ -524,9 +523,6 @@ func (t *turn) checkStray() {
 		// The player may be taking back the last move, or swapping a promoted pawn.
 		if m := t.ownMove(); m != nil {
 			ok |= moveTouches(*m)
-		}
-		if t.canSwitchSides() {
-			ok |= blackKing.Bit()
 		}
 	}
 	stray := (t.occ^t.Base)&^ok != 0
@@ -683,7 +679,7 @@ func (t *turn) halfDone(legal []rules.Move) *rules.Move {
 // help answers a press when nothing has moved: first which piece, then also where to.
 func (t *turn) help() error {
 	t.playerIdle()
-	if t.justSettled() {
+	if !t.m.Help || t.justSettled() {
 		return nil
 	}
 	if t.Hint != nil {

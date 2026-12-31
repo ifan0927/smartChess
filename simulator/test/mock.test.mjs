@@ -83,7 +83,11 @@ test('boot -> game starts by itself -> move -> AI sync without a press -> next t
   assert.equal(r.body.state, 'await_player');
   assert.deepEqual(voiceKeys(r), ['hello', 'game_start']);
   assert.equal(r.body.game.side, 'w');
+  assert.equal(r.body.poll_ms, 1500);
+  assert.equal(r.body.leds.length, 64, 'the whole board says go');
+  r = b.report();
   assert.equal(r.body.poll_ms, 2000);
+  assert.equal(r.body.leds.length, 16, 'then the pieces that may move');
 
   r = b.lift('e2').report();
   assert.equal(r.body.commit, false);
@@ -125,15 +129,15 @@ test('illegal move: 200, stays await_player, commit false, then a legal retry wo
   assert.equal(b.backend.db.game.moves[0], 'e2e4');
 });
 
-test('a press without a move is help: first the piece, then where to', () => {
-  const b = new Board(new MockBackend(), START);
+test('help, when switched on: first the piece, then where to', () => {
+  const b = new Board(new MockBackend({ config: { help: true } }), START);
   b.hello();
-  const first = b.press().body.leds;
+  const blue = (r) => r.body.leds.filter((l) => l.c === '#0080FF');
+  const first = blue(b.press());
   assert.equal(first.length, 1);
-  const second = b.press().body.leds;
+  const second = blue(b.press()).sort((x, y) => (y.sq === first[0].sq) - (x.sq === first[0].sq));
   assert.equal(second.length, 2);
   assert.equal(second[0].sq, first[0].sq);
-  assert.ok(second.every((l) => l.c === '#0080FF'));
 });
 
 test('AI capture: take the piece away first; lifting the AI piece alone does not count', () => {
@@ -186,7 +190,7 @@ test('slow engine: opponent_thinking + poll_ms until the move is ready', () => {
 });
 
 test('idempotency: same seq replays, lower seq is stale, unknown boot needs hello', () => {
-  const b = new Board(new MockBackend(), START);
+  const b = new Board(new MockBackend({ config: { help: true } }), START);
   b.hello();
   const first = b.press();
   const replay = b.report({ src: 'clock', event: 'press' }, { seq: b.seq });
@@ -220,16 +224,19 @@ test('putting the pieces back takes back the move', () => {
   assert.equal(b.backend.db.game.moves.length, 0);
 });
 
-test('tapping the black king before the first move chooses black', () => {
-  const b = new Board(new MockBackend({ config: QUIET }), START);
+test('black chosen on the card page: the computer starts after the signal', () => {
+  const be = new MockBackend({ config: QUIET });
+  const b = new Board(be, START);
   b.hello();
-  b.lift('e8').report();
-  let r = b.place('e8').report();
+  assert.equal(be.useCard('easy', 'b'), 'now');
+  let r = b.report();
+  assert.deepEqual(voiceKeys(r), ['game_start_black']);
+  assert.equal(r.body.leds.length, 64);
+  r = b.report();
   assert.equal(r.body.state, 'await_opponent_sync');
   assert.equal(r.body.game.side, 'b');
-  r = b.lift('e8').place('e8').report();
-  assert.equal(r.body.state, 'await_player');
-  assert.equal(r.body.game.side, 'w');
+  assert.equal(be.useCard('easy', 'w'), 'now');
+  assert.deepEqual(voiceKeys(b.report()), ['game_start']);
 });
 
 test('cards: at once before the first move, otherwise for the next game', () => {

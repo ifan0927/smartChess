@@ -47,6 +47,7 @@ func run() error {
 	enginePath := flag.String("engine", env("ENGINE", "auto"), "auto, builtin, or the path of a Stockfish binary")
 	aiDelay := flag.Duration("ai-delay", 0, "minimum thinking time of the opponent, e.g. 3s, to try the waiting screens")
 	repo := flag.String("repo", "..", "repository root, for the simulator files (-dev only)")
+	hints := flag.Bool("hints", os.Getenv("HINTS") == "1", "a press without a move shows a suggestion")
 	newCards := flag.String("new-cards", "", "print a CARDS value with new random codes for this board, and exit")
 	flag.Parse()
 
@@ -98,6 +99,7 @@ func run() error {
 		Machine: &game.Machine{
 			Thinker: &engine.Thinker{Set: set, Wait: 450 * time.Millisecond},
 			PollMS:  500,
+			Help:    *hints,
 			Now:     time.Now,
 		},
 		Store: st, Auth: auth, Cards: cards, Dev: *dev,

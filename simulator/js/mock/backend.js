@@ -4,11 +4,11 @@
 
 import { Chess } from '../../vendor/chess.js';
 import {
-  START_OCC, occFromChess, occFromHex, occHas, occToHex, occToSquares,
+  SQUARES, START_OCC, occFromChess, occFromHex, occHas, occToHex, occToSquares,
 } from '../occ.js';
 import { pickMove } from './engine.js';
 
-const C = { GREEN: '#00FF00', RED: '#FF0000', BLUE: '#0080FF' };
+const C = { GREEN: '#00FF00', FAINT: '#003800', RED: '#FF0000', BLUE: '#0080FF' };
 
 export const OPPONENTS = {
   easy: { mode: 'vs_ai', level: 0 },
@@ -26,6 +26,8 @@ export const DEFAULT_CONFIG = {
   aiThinkMs: 300, // >= thinkThresholdMs -> opponent_thinking + poll_ms
   thinkThresholdMs: 1000,
   pollMs: 500,
+  cueMs: 1500, // the whole board lights up when a game starts
+  help: false, // a press without a move shows a suggestion
   waitPollMs: 2000, // before the first move: a card may choose another opponent
   aiVoiceMs: 2500, // time until an AI voice line is "generated"
   aiVoiceChance: 0.5, // chance of an AI line on a quiet move (captures/checks always talk)
@@ -34,10 +36,12 @@ export const DEFAULT_CONFIG = {
 
 function freshDb() {
   return {
-    v: 2,
+    v: 3,
     settings: { volume: 6, brightness: 40 },
     gameCounter: 0,
     opponent: 'easy',
+    side: 'w',
+    cue: false,
     announce: false,
     phase: 'setup', // setup | play | over
     game: null, // {id, mode, level, side, moves: [uci], result, reason, loser}
@@ -62,7 +66,7 @@ export class MockBackend {
    * @param {() => number} [opts.rand]
    */
   constructor({ db, config, now, rand } = {}) {
-    this.db = db?.v === 2 ? db : freshDb();
+    this.db = db?.v === 3 ? db : freshDb();
     this.config = { ...DEFAULT_CONFIG, ...(config || {}) };
     this.now = now || (() => Date.now());
     this.rand = rand || Math.random;
@@ -91,9 +95,10 @@ export class MockBackend {
   }
 
   /** What POST /c/{code} does. Returns 'now' or 'next_game'. */
-  useCard(opponent) {
+  useCard(opponent, side) {
     this.db.opponent = opponent;
-    this.db.announce = true;
+    this.db.side = side || 'w';
+    if (!side) this.db.announce = true;
     return this.#waiting() ? 'now' : 'next_game';
   }
 
@@ -119,12 +124,12 @@ export class MockBackend {
     const d = this.db;
     this.occ = occ; this.events = events; this.pressed = input?.src === 'clock';
     this.out = { commit: false, voice: [], anim: undefined, poll: undefined };
+    d.cue = false;
     if (boot) {
       this.#say('hello');
       this.#newGame();
     } else {
-      if (this.#waiting()) this.#meetOpponent();
-      if (d.phase === 'play') this.#onPlay();
+      if (this.#waiting() && this.#meetOpponent()) { /* started again */ } else if (d.phase === 'play') this.#onPlay();
       else if (d.phase === 'over') {
         this.out.commit = true;
         if (this.pressed || occ !== this.#base()) this.#newGame();
@@ -139,7 +144,11 @@ export class MockBackend {
 
   #say(...keys) { this.out.voice.push(...keys.map((k) => ({ sys: k }))); }
   #base() { return occFromHex(this.db.base); }
-  #waiting() { return this.db.phase !== 'play' || this.db.game.moves.length === 0; }
+  #waiting() {
+    const { phase, game: g, step } = this.db;
+    return phase !== 'play' || g.moves.length === 0
+      || (g.moves.length === 1 && !!step && g.side === 'b' && this.occ === this.#base());
+  }
 
   /** The current occupancy matches the game. */
   #settled() {
@@ -153,7 +162,7 @@ export class MockBackend {
     const d = this.db;
     d.gameCounter += 1;
     const day = new Date(this.now()).toISOString().slice(0, 10).replaceAll('-', '');
-    d.game = { id: `g_${day}_${String(d.gameCounter).padStart(2, '0')}`, side: 'w', moves: [], result: '' };
+    d.game = { id: `g_${day}_${String(d.gameCounter).padStart(2, '0')}`, moves: [], result: '' };
     d.phase = 'setup';
     this.#settled();
     this.#meetOpponent();
@@ -164,14 +173,22 @@ export class MockBackend {
   #startPlay() {
     this.db.phase = 'play';
     this.#settled();
-    this.#say('game_start');
+    this.db.cue = true;
+    this.#say(this.#opponentToMove() ? 'game_start_black' : 'game_start');
   }
 
+  /** Applies the chosen opponent and side. True if that started the game again. */
   #meetOpponent() {
     const d = this.db;
-    if (d.game && !d.game.result) Object.assign(d.game, OPPONENTS[d.opponent]);
     if (d.announce) this.#say('opponent_' + d.opponent);
     d.announce = false;
+    if (!d.game || d.game.result) return false;
+    const o = OPPONENTS[d.opponent];
+    const side = o.mode === 'vs_ai' ? d.side : 'w';
+    const again = d.phase === 'play' && d.game.side !== side;
+    Object.assign(d.game, o, { side });
+    if (again) { d.game.moves = []; this.#startPlay(); }
+    return again;
   }
 
   // ---------------------------------------------------------------- play
@@ -179,14 +196,6 @@ export class MockBackend {
   #onPlay() {
     const d = this.db;
     const base = this.#base();
-    if (this.#kingTapped()) {
-      d.game.side = d.game.side === 'w' ? 'b' : 'w';
-      d.game.moves = [];
-      this.#settled();
-      if (d.game.side === 'w') this.#say('game_start');
-      this.#advance();
-      return;
-    }
     const mine = !d.step && !this.#opponentToMove();
     const move = mine && this.occ !== base ? this.#findMove() : null;
     if (!move && this.occ !== base && (!d.step || this.occ !== occFromHex(d.step.expected))) {
@@ -210,14 +219,6 @@ export class MockBackend {
   #opponentToMove() {
     const g = this.db.game;
     return g.mode === 'vs_ai' && this.#position().turn() !== g.side;
-  }
-
-  /** The black king, and nothing else, was picked up and put back before the first move. */
-  #kingTapped() {
-    const { game: g, step } = this.db;
-    const early = g.moves.length === 0 || (g.moves.length === 1 && step && g.side === 'b');
-    return g.mode === 'vs_ai' && early && this.occ === START_OCC && this.events.length > 1
-      && this.events.every((e) => e.sq === 'e8');
   }
 
   /** Number of moves left if the pieces stand as before an earlier move of the player, else -1. */
@@ -267,7 +268,7 @@ export class MockBackend {
     if (mv.flags.includes('q')) extra.push('a' + rank, 'd' + rank);
     if (mv.flags.includes('e')) extra.push(mv.to[0] + rank);
     d.step = { from: mv.from, to: mv.to, extra, capture: mv.flags.includes('c'), expected: occToHex(occFromChess(chess)) };
-    this.#say('opponent_moved');
+    if (d.game.moves.length > 1) this.#say('opponent_moved'); // the start already said so
     if (mv.promotion) this.#say('promote_queen');
     const check = chess.inCheck() && !chess.isCheckmate();
     if (check) this.#say('check');
@@ -302,7 +303,7 @@ export class MockBackend {
     const fine = [d.step.from, d.step.to, ...d.step.extra];
     if (!d.stray && !this.pressed) {
       const own = d.game.moves.at(-2); // may be on its way back
-      if (own) fine.push(own.slice(0, 2), own.slice(2, 4)); else fine.push('e8');
+      if (own) fine.push(own.slice(0, 2), own.slice(2, 4));
     }
     const stray = occToSquares(this.occ ^ this.#base()).some((sq) => !fine.includes(sq));
     if (stray && !d.stray) this.#say('out_of_sync');
@@ -349,6 +350,7 @@ export class MockBackend {
   #help() {
     const d = this.db;
     this.out.commit = true;
+    if (!this.config.help) return;
     if (d.hint) { d.hint.showTo = true; return; }
     const mv = pickMove(this.#position(), 2, this.rand);
     if (mv) d.hint = { from: mv.from, to: mv.to };
@@ -386,6 +388,7 @@ export class MockBackend {
 
   #leds(state) {
     const d = this.db;
+    if (d.cue) return SQUARES.map((sq) => ({ sq, c: C.GREEN }));
     if (state === 'setup') return diff(this.occ, START_OCC);
     if (state === 'out_of_sync') return diff(this.occ, occFromHex(d.step.expected));
     const leds = [];
@@ -403,6 +406,9 @@ export class MockBackend {
     if (chess.inCheck()) put(leds, { sq: chess.findPiece({ type: 'k', color: chess.turn() })[0], c: C.RED });
     if (d.illegal) { d.illegal.forEach((l) => put(leds, l)); return leds; }
     const base = this.#base();
+    if (!d.game.moves.length && this.occ === base) {
+      for (const p of chess.board().flat()) if (p?.color === chess.turn()) put(leds, { sq: p.square, c: C.FAINT });
+    }
     const lift = this.events.findLast((e) => e.op === 'lift' && occHas(base, e.sq) && !occHas(this.occ, e.sq)
       && chess.get(e.sq)?.color === chess.turn());
     if (lift) for (const m of chess.moves({ square: lift.sq, verbose: true })) put(leds, { sq: m.to, c: C.GREEN });
@@ -419,7 +425,7 @@ export class MockBackend {
     const r = { state, commit: this.out.commit, leds: this.#leds(state) };
     if (this.out.voice.length) r.voice = this.out.voice;
     if (this.out.anim) r.anim = this.out.anim;
-    const poll = this.out.poll || (this.#waiting() ? this.config.waitPollMs : 0);
+    const poll = this.db.cue ? this.config.cueMs : this.out.poll || (this.#waiting() ? this.config.waitPollMs : 0);
     if (poll) r.poll_ms = poll;
     r.game = null;
     if (g && !g.result) {

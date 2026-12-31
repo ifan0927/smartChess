@@ -12,7 +12,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** h1 is empty unless `ready`: the board then stays in setup, which commits everything. */
 function setup({ latencyMs = 40, ready = false } = {}) {
-  const backend = new MockBackend({ config: { aiVoiceChance: 0, waitPollMs: 0 } });
+  const backend = new MockBackend({ config: { aiVoiceChance: 0, waitPollMs: 0, cueMs: 0, help: true } });
   const transport = new MockTransport(backend, { latencyMs });
   const log = [];
   const voice = new VoicePlayer({ catalog: {}, fetchAi: async () => ({ status: 204 }) });
@@ -114,7 +114,7 @@ test('a resync /hello says so and stays on the current screen', async () => {
   const hellos = log.filter((e) => e.path === '/v1/hello');
   assert.deepEqual(hellos.map((e) => e.request.reason), ['boot', 'resync']);
   assert.equal(fw.frame.state, 'await_player');
-  assert.equal(fw.frame.leds.length, 1, 'still showing help');
+  assert.equal(fw.frame.leds.filter((l) => l.c === '#0080FF').length, 1, 'still showing help');
   assert.equal(hellos[1].response.voice, undefined, 'no greeting');
 });
 

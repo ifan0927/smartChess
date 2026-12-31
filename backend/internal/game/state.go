@@ -63,6 +63,8 @@ type State struct {
 
 	// Opponent is who the next game is against. It stays until another card is used.
 	Opponent string `json:"opponent"`
+	// Side is what the player has in games against the computer, chosen with the opponent.
+	Side string `json:"side"`
 	// Announce is set by a card until the board has said the opponent's name.
 	Announce bool `json:"announce,omitempty"`
 
@@ -86,6 +88,8 @@ type State struct {
 	// or with Restore the game that was running.
 	Tidying bool `json:"tidying,omitempty"`
 	Restore bool `json:"restore,omitempty"`
+	// Cue is set in the one response that says "ready, let's go" with the whole board.
+	Cue bool `json:"cue,omitempty"`
 
 	// ActiveAt is when somebody last touched the board or used a card.
 	ActiveAt time.Time `json:"active_at,omitzero"`
@@ -148,25 +152,29 @@ type Step struct {
 func New() *State {
 	return &State{
 		Settings: protocol.Settings{Volume: 6, Brightness: 40},
-		Opponent: OpponentEasy,
+		Opponent: OpponentEasy, Side: rules.White,
 	}
 }
 
-// Waiting reports whether the first move of a game is still to come, so that a new
-// opponent applies at once.
+// Waiting reports whether nobody has moved a piece in this game yet, not even for the
+// computer, so that a new opponent or side applies at once.
 func (s *State) Waiting() bool {
-	return s.Phase != PhasePlay || s.Game == nil || len(s.Game.Moves) == 0
+	if s.Phase != PhasePlay || s.Game == nil || len(s.Game.Moves) == 0 {
+		return true
+	}
+	return len(s.Game.Moves) == 1 && s.Step != nil && s.Game.Side == rules.Black && s.Session.LastOcc == s.Base
 }
 
-// SelectOpponent is what a character card does. It returns false if the running game goes
-// on as it is and the opponent only applies to the next one.
-func (s *State) SelectOpponent(name string, now time.Time) bool {
-	s.Opponent, s.Announce, s.ActiveAt = name, true, now
+// SelectOpponent is what a character card does. An empty side is the card itself: the
+// player gets white and the board says the name. It returns false if the running game goes
+// on as it is and the choice only applies to the next one.
+func (s *State) SelectOpponent(name, side string, now time.Time) bool {
+	if side == "" {
+		side, s.Announce = rules.White, true
+	}
+	s.Opponent, s.Side, s.ActiveAt = name, side, now
 	return s.Waiting()
 }
-
-// blackKing is the black king's square in the start position.
-const blackKing protocol.Square = 60 // e8
 
 func touches(from, to protocol.Square, extra []protocol.Square) protocol.Occ {
 	o := from.Bit() | to.Bit()

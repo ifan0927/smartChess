@@ -26,6 +26,12 @@
     (`protocol/README.md` §4.2). No resign, no "normal" level, no grandparent mode.
   - Three LED colors, see `led-colors.md` (basis for the printed guide). Legal squares light
     up in every mode.
+- No help button (I-Fan, 2026-12-31): a press without a move does nothing. The code stays
+  behind the backend option `-hints`. Legal squares and the other guidance stay.
+- No offline play in the first version (I-Fan, 2026-12-31). Instead the board stores the
+  nephew's home Wi-Fi and the parents' phone hotspots (the firmware keeps up to 5).
+- The player's side is chosen on the card's web page, white by default (proposed 2026-12-31,
+  I-Fan to try). It replaces the hidden gesture with the black king.
 - Character cards (I-Fan, 2026-12-31): read by the parents' phones (NFC, web page of the
   backend), not wired to the board. A separate reader may follow and use the same endpoint.
 

@@ -396,8 +396,8 @@ function guidance() {
       + (gameInfo?.game?.moves?.length && !gameInfo.game.result ? '想接著下剛才那盤：按一下「好了」，燈會改成那盤的位置。' : '');
     case 'await_player': {
       const first = g && g.fen.startsWith('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w') && g.mode === 'vs_ai';
-      return `${complaint ? voiceCatalog.illegal_move + ' ' : ''}輪到${turn}：走完按「好了」。還沒動棋子時按 = 幫忙（再按一次會亮要走到哪裡）。`
-        + (first ? '想下黑棋：把黑國王拿起來再放回去。' : '想收回上一步：把棋子放回原位。');
+      return `${complaint ? voiceCatalog.illegal_move + ' ' : ''}輪到${turn}：走完按「好了」。`
+        + (first ? '想下黑棋：按角色卡，在打開的網頁上選。' : '想收回上一步：把棋子放回原位。');
     }
     case 'opponent_thinking': return '電腦思考中…';
     case 'await_opponent_sync': return '幫電腦走棋：閃紅燈的棋子先拿走，再把藍燈的棋子移到閃爍的格子，不用按按鈕。想收回自己剛才那步，把它放回原位就好。';
