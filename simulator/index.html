@@ -35,8 +35,11 @@
 
       <div id="controls">
         <div class="clock">
-          <div class="label">按鈕 <small>Enter / 空白鍵</small></div>
-          <button id="clockBtn" title="走完棋按一下">好了</button>
+          <div class="label">按鈕 <small>C 鍵 = 黑，Enter / 空白鍵 = 白</small></div>
+          <div class="row">
+            <button id="chooseBtn" title="選邊；下棋中再看一次">⇄<br>選擇</button>
+            <button id="clockBtn" title="白光亮了按一下">✓<br>確定</button>
+          </div>
         </div>
         <div class="cards">
           <div class="label">角色卡 <small>用手機碰卡片 = 開啟這個網頁</small></div>
@@ -60,7 +63,8 @@
         </div>
         <div class="row wrap">
           <button id="btnArrange" title="幫電腦走棋、走錯時放回原位">照棋局擺好</button>
-          <button id="btnSetupAll" title="把所有棋子放回開局位置（會產生一連串 lift/place）">一鍵擺好開局</button>
+          <button id="btnSetupAll" title="把所有棋子放回開局位置（會產生一連串 lift/place）">擺好，白棋在前</button>
+          <button id="btnSetupBlack" title="小朋友下黑棋：黑棋擺在按鈕這邊">擺好，黑棋在前</button>
           <button id="btnClear">清空棋盤</button>
         </div>
       </div>

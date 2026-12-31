@@ -4,7 +4,7 @@ import { MockBackend, DEFAULT_CONFIG } from './mock/backend.js';
 import { MockTransport, HttpTransport } from './transport.js';
 import { VoicePlayer, parseVoiceCatalog } from './voice.js';
 import { loadSchemas, schemaFor } from './schema.js';
-import { SQUARES, FILES, startPieces } from './occ.js';
+import { SQUARES, FILES, startPieces, turnSq } from './occ.js';
 
 const $ = (id) => document.getElementById(id);
 const GLYPH = { K: '♚', Q: '♛', R: '♜', B: '♝', N: '♞', P: '♟' };
@@ -103,10 +103,12 @@ function clickSquare(sq) {
   render();
 }
 
-/** Move every piece so the board shows the standard start position (sensor events included). */
-function setupAll() {
+const turnPieces = (pieces) => Object.fromEntries(Object.entries(pieces).map(([sq, p]) => [turnSq(sq), p]));
+
+/** Put every piece on its start square (sensor events included), white or black in front. */
+function setupAll(blackInFront = false) {
   const all = [...Object.values(world.pieces), ...world.hand, ...world.box];
-  const want = startPieces();
+  const want = blackInFront ? turnPieces(startPieces()) : startPieces();
   const pool = {};
   for (const p of all) pool[p] = (pool[p] || 0) + 1;
   const before = new Set(Object.keys(world.pieces));
@@ -129,12 +131,12 @@ function setupAll() {
 let arranging = false;
 async function arrangeLikeGame() {
   if (arranging) return;
-  if (fw.frame.state === 'setup') { setupAll(); return; }
+  if (fw.frame.state === 'setup') { setupAll(world.pieces.a1 === 'bR' || world.pieces.e1 === 'bK'); return; }
   const fen = fw.frame.game?.fen;
   if (!fen) { flash('目前沒有進行中的棋局'); return; }
   arranging = true;
   try {
-    const want = piecesFromFen(fen);
+    const want = fw.frame.game.flip ? turnPieces(piecesFromFen(fen)) : piecesFromFen(fen);
     const lit = new Set((fw.frame.leds || []).map((l) => l.sq));
     const change = SQUARES.filter((sq) => world.pieces[sq] !== want[sq] || (world.pieces[sq] && lit.has(sq)));
     const lifted = change.filter((sq) => world.pieces[sq]);
@@ -234,10 +236,13 @@ function holdButton(el, onPress, onLong) {
   el.addEventListener('pointerleave', () => { if (t !== null) { clearTimeout(t); t = null; } });
 }
 const clock = (event) => fw.input({ src: 'clock', event });
+const choose = (event) => fw.input({ src: 'choose', event });
 holdButton($('clockBtn'), () => clock('press'), () => clock('long'));
+holdButton($('chooseBtn'), () => choose('press'), () => choose('long'));
 let keyHold = null; // {timer} while Enter / space is down
 document.addEventListener('keydown', (e) => {
   if (document.activeElement?.matches('input:not([type=checkbox]), select, textarea')) return;
+  if (e.key.toLowerCase() === 'c' && !e.repeat && !e.ctrlKey && !e.metaKey) { choose('press'); return; }
   if (e.key === 'Enter' || e.key === ' ') {
     e.preventDefault();
     if (!e.repeat && !keyHold) {
@@ -270,7 +275,8 @@ document.querySelectorAll('[data-card]').forEach((b) => {
 });
 
 $('btnHandToBox').onclick = () => { world.box.push(...world.hand); world.hand = []; world.sel = -1; saveWorld(); render(); };
-$('btnSetupAll').onclick = setupAll;
+$('btnSetupAll').onclick = () => setupAll();
+$('btnSetupBlack').onclick = () => setupAll(true);
 $('btnArrange').onclick = arrangeLikeGame;
 $('btnClear').onclick = clearBoard;
 $('btnReboot').onclick = () => { fw.primeSensors(Object.keys(world.pieces)); fw.boot(); };
@@ -392,16 +398,17 @@ function guidance() {
   const g = fw.frame.game;
   const turn = g ? PIECE_NAMES[g.fen.split(' ')[1]] : '';
   switch (fw.frame.state) {
-    case 'setup': return '擺棋：綠燈要放棋子，紅燈要拿走。擺好就會自動開始。'
-      + (gameInfo?.game?.moves?.length && !gameInfo.game.result ? '想接著下剛才那盤：按一下「好了」，燈會改成那盤的位置。' : '');
+    case 'setup': return '擺棋：綠燈要放棋子，紅燈要拿走。'
+      + (gameInfo?.game?.moves?.length && !gameInfo.game.result ? '想接著下剛才那盤：按一下白鍵，燈會改成那盤的位置。' : '');
+    case 'choose_side': return '白光要亮在白棋上：不對就按黑鍵換邊，對了按白鍵開始。想下黑棋就把黑棋擺在前面。';
     case 'await_player': {
-      const first = g && g.fen.startsWith('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w') && g.mode === 'vs_ai';
-      return `${complaint ? voiceCatalog.illegal_move + ' ' : ''}輪到${turn}：走完按「好了」。`
-        + (first ? '想下黑棋：按角色卡，在打開的網頁上選。' : '想收回上一步：把棋子放回原位。');
+      const first = g && g.fen.startsWith('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w');
+      return `${complaint ? voiceCatalog.illegal_move + ' ' : ''}輪到${turn}：走完白光亮了，按白鍵。`
+        + (first ? '想換邊：按黑鍵。' : '按黑鍵再看一次電腦剛剛那步。想收回上一步：把棋子放回原位。');
     }
     case 'opponent_thinking': return '電腦思考中…';
-    case 'await_opponent_sync': return '幫電腦走棋：閃紅燈的棋子先拿走，再把藍燈的棋子移到閃爍的格子，不用按按鈕。想收回自己剛才那步，把它放回原位就好。';
-    case 'out_of_sync': return '有棋子跑掉了：綠燈要放棋子，紅燈要拿走。擺好還沒過就按「好了」。';
+    case 'await_opponent_sync': return '幫電腦走棋：閃紅燈的棋子先拿走，再把藍燈的棋子移到閃爍的格子，不用按鍵。想收回自己剛才那步，把它放回原位就好。';
+    case 'out_of_sync': return '有棋子跑掉了：綠燈要放棋子，紅燈要拿走。擺好還沒過就按白鍵。';
     case 'game_over': return '這盤結束了。把棋子擺回開局的位置就是新的一盤。';
     default: return '連線中…';
   }
@@ -444,39 +451,59 @@ function buildBoard() {
 }
 buildBoard();
 
-let animTick = 0;
-setInterval(() => { if (fw.frame.anim) { animTick++; renderLeds(); } }, 120);
+setInterval(() => renderLeds(), 50);
 
-/** LED colours for the current frame, or the firmware's built-in animation. */
+const RING = ['c3', 'd3', 'e3', 'f3', 'f4', 'f5', 'f6', 'e6', 'd6', 'c6', 'c5', 'c4'];
+const TRAIL_MS = 1500; // the light runs for 1 s, then rests
+const GLOW_MS = 1200;
+const GLOW_EVERY_MS = 20000;
+
+/** LEDs right now as {square: [color, level 0-1]}: what the firmware does with a frame. */
 function currentLeds() {
-  const anim = fw.frame.anim;
-  if (anim === 'thinking') {
-    const ring = ['c3', 'd3', 'e3', 'f3', 'f4', 'f5', 'f6', 'e6', 'd6', 'c6', 'c5', 'c4'];
-    const out = {};
-    for (let k = 0; k < 3; k++) out[ring[(animTick + k) % ring.length]] = { c: '#3d7bff' };
-    return out;
-  }
-  if (anim === 'celebrate') {
-    const out = {};
-    for (const sq of SQUARES) {
-      const h = ((FILES.indexOf(sq[0]) + Number(sq[1])) * 30 + animTick * 25) % 360;
-      out[sq] = { c: `hsl(${h} 100% 55%)` };
-    }
-    return out;
-  }
+  const { anim, trail, leds } = fw.frame;
+  const now = performance.now();
   const out = {};
-  for (const l of fw.frame.leds || []) out[l.sq] = l;
+  const t = now - (fw.animAt || 0);
+  if (anim === 'thinking') {
+    for (let k = 0; k < 4; k++) out[RING[(Math.floor(now / 90) + 12 - k) % 12]] = ['#0080FF', 1 - k * 0.24];
+  } else if (anim === 'ready') { // the squares with pieces flash three times
+    if (Math.floor(t / 280) % 2 === 0) for (const sq of fw.sensed) out[sq] = ['#FFFFFF', 1];
+  } else if (anim === 'start') { // a green wave away from the player
+    for (const sq of SQUARES) { const d = t / 130 - Number(sq[1]) + 1; if (d > 0 && d < 4) out[sq] = ['#00FF00', 1 - d / 4]; }
+  } else if (anim === 'celebrate') {
+    for (const sq of SQUARES) out[sq] = [`hsl(${((FILES.indexOf(sq[0]) + Number(sq[1])) * 24 + t / 5) % 360} 100% 55%)`, 1];
+  }
+  if (anim) return out;
+
+  const age = now - (fw.ledsAt || 0);
+  for (const l of leds || []) {
+    let level = 1;
+    if (l.fx === 'blink') level = Math.floor(age / 400) % 2 ? 0 : 1;
+    if (l.fx === 'breathe') level = 0.75 + 0.25 * Math.cos(age / 260);
+    if (l.fx === 'glow') level = age % GLOW_EVERY_MS < GLOW_MS ? 0.75 * Math.sin((Math.PI * (age % GLOW_EVERY_MS)) / GLOW_MS) : 0;
+    if (level > 0.02) out[l.sq] = [l.c, level];
+  }
+  const run = now - (fw.trailAt || 0);
+  if (trail && (!trail.times || run < trail.times * TRAIL_MS)) {
+    const head = ((run % TRAIL_MS) / 1000) * trail.path.length;
+    if (run % TRAIL_MS < 1000) trail.path.forEach((sq, i) => { const d = head - i; if (d > 0) out[sq] = [trail.c, d < 1.5 ? 1 : 0.35]; });
+  }
   return out;
 }
 
+const shownLeds = {};
 function renderLeds() {
   const leds = currentLeds();
   const b = 0.3 + 0.7 * ((fw.settings?.brightness ?? 40) / 100);
   for (const sq of SQUARES) {
+    const [c, level] = leds[sq] || ['', 0];
+    const key = `${c} ${(level * b).toFixed(2)}`;
+    if (shownLeds[sq] === key) continue;
+    shownLeds[sq] = key;
     const led = squareEls[sq].firstChild;
-    const l = leds[sq];
-    led.className = 'led' + (l ? ' on' : '') + (l?.fx === 'blink' ? ' blink' : '');
-    if (l) { led.style.setProperty('--c', l.c); led.style.setProperty('--b', b); }
+    led.className = 'led' + (c ? ' on' : '');
+    led.style.setProperty('--c', c || 'transparent');
+    led.style.opacity = level * b;
   }
 }
 

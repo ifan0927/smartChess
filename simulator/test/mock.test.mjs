@@ -46,6 +46,8 @@ class Board {
     return this.#finish(this.backend.report(body), n);
   }
   press() { return this.report({ src: 'clock', event: 'press' }); }
+  choose() { return this.report({ src: 'choose', event: 'press' }); }
+  start() { this.hello(); return this.press(); } // white in front
   #finish(res, n) {
     check(res.status === 200 ? 'response.json' : 'error.json', res.body);
     if (res.status === 200 && res.body.commit) this.events.splice(0, n);
@@ -77,29 +79,36 @@ test('validator rejects bad bodies', () => {
   }), []);
 });
 
-test('boot -> game starts by itself -> move -> AI sync without a press -> next turn', () => {
+test('boot -> choose the side -> move -> AI sync without a press -> next turn', () => {
   const b = new Board(new MockBackend({ config: QUIET }), START);
   let r = b.hello();
-  assert.equal(r.body.state, 'await_player');
-  assert.deepEqual(voiceKeys(r), ['hello', 'game_start']);
-  assert.equal(r.body.game.side, 'w');
-  assert.equal(r.body.poll_ms, 1500);
-  assert.equal(r.body.leds.length, 64, 'the whole board says go');
-  r = b.report();
+  assert.equal(r.body.state, 'choose_side');
+  assert.equal(r.body.anim, 'ready');
+  assert.deepEqual(voiceKeys(r), ['hello', 'choose_side']);
   assert.equal(r.body.poll_ms, 2000);
-  assert.equal(r.body.leds.length, 16, 'then the pieces that may move');
+  assert.ok(r.body.leds.every((l) => l.c === '#FFFFFF' && l.sq[1] <= '2') && r.body.leds.length === 16);
+  r = b.press();
+  assert.equal(r.body.state, 'await_player');
+  assert.equal(r.body.anim, 'start');
+  assert.deepEqual(voiceKeys(r), ['game_start']);
+  assert.equal(r.body.game.side, 'w');
+  assert.ok(r.body.leds.every((l) => l.fx === 'glow') && r.body.leds.length === 16);
 
   r = b.lift('e2').report();
   assert.equal(r.body.commit, false);
   assert.deepEqual(r.body.leds.map((l) => l.sq + l.c).sort(), ['e3#00FF00', 'e4#00FF00']);
-  r = b.place('e4').press();
+  assert.deepEqual(b.place('e4').report().body.leds, [{ sq: 'e4', c: '#FFFFFF', fx: 'breathe' }]);
+  r = b.press();
   assert.equal(r.body.state, 'await_opponent_sync');
   assert.equal(r.body.commit, true);
   assert.equal(b.events.length, 0);
   const ai = b.backend.db.step;
   r = b.move(ai.from, ai.to).report();
   assert.equal(r.body.state, 'await_player');
-  assert.equal(r.body.voice, undefined);
+  assert.deepEqual(voiceKeys(r), ['your_turn']);
+  r = b.choose();
+  assert.equal(r.body.trail.times, 2, 'the black button shows the last move again');
+  assert.equal(b.backend.db.game.moves.length, 2);
 });
 
 test('setup guidance: green = missing, red = extra, then starts', () => {
@@ -110,13 +119,12 @@ test('setup guidance: green = missing, red = extra, then starts', () => {
   assert.deepEqual(r.body.leds, [{ sq: 'a1', c: '#00FF00' }, { sq: 'a4', c: '#FF0000', fx: 'blink' }]);
   assert.deepEqual(voiceKeys(b.press()), ['setup_start'], 'a press repeats the hint');
   r = b.move('a4', 'a1').report();
-  assert.equal(r.body.state, 'await_player');
-  assert.deepEqual(voiceKeys(r), ['game_start']);
+  assert.equal(r.body.state, 'choose_side');
 });
 
 test('illegal move: 200, stays await_player, commit false, then a legal retry works', () => {
   const b = new Board(new MockBackend({ config: QUIET }), START);
-  b.hello();
+  b.start();
   let r = b.lift('e2').place('e5').press();
   assert.equal(r.status, 200);
   assert.equal(r.body.state, 'await_player');
@@ -131,7 +139,7 @@ test('illegal move: 200, stays await_player, commit false, then a legal retry wo
 
 test('help, when switched on: first the piece, then where to', () => {
   const b = new Board(new MockBackend({ config: { help: true } }), START);
-  b.hello();
+  b.start();
   const blue = (r) => r.body.leds.filter((l) => l.c === '#0080FF');
   const first = blue(b.press());
   assert.equal(first.length, 1);
@@ -144,7 +152,7 @@ test('AI capture: take the piece away first; lifting the AI piece alone does not
   const be = new MockBackend({ config: QUIET });
   const b = new Board(be, START);
   be.useCard('strong');
-  b.hello();
+  b.start();
   // After 1.e4 d5 greedy white, played by the mock, takes on d5.
   Object.assign(be.db.game, { side: 'b', moves: ['e2e4'] });
   b.occ = new Set(START.filter((s) => s !== 'e2').concat('e4'));
@@ -162,7 +170,7 @@ test('AI capture: take the piece away first; lifting the AI piece alone does not
 
 test('knocked piece during sync -> out_of_sync, then recovers', () => {
   const b = new Board(new MockBackend({ config: QUIET }), START);
-  b.hello();
+  b.start();
   b.move('d2', 'd4').press();
   const ai = b.backend.db.step;
   let r = b.lift('a1').report();
@@ -175,7 +183,7 @@ test('knocked piece during sync -> out_of_sync, then recovers', () => {
 test('slow engine: opponent_thinking + poll_ms until the move is ready', () => {
   let now = 1_000_000;
   const b = new Board(new MockBackend({ now: () => now, config: { ...QUIET, aiThinkMs: 3000 } }), START);
-  b.hello();
+  b.start();
   let r = b.move('e2', 'e4').press();
   assert.equal(r.body.state, 'opponent_thinking');
   assert.equal(r.body.anim, 'thinking');
@@ -191,7 +199,7 @@ test('slow engine: opponent_thinking + poll_ms until the move is ready', () => {
 
 test('idempotency: same seq replays, lower seq is stale, unknown boot needs hello', () => {
   const b = new Board(new MockBackend({ config: { help: true } }), START);
-  b.hello();
+  b.start();
   const first = b.press();
   const replay = b.report({ src: 'clock', event: 'press' }, { seq: b.seq });
   assert.deepEqual(replay.body, first.body);
@@ -205,7 +213,7 @@ test('idempotency: same seq replays, lower seq is stale, unknown boot needs hell
 
 test('putting the pieces back takes back the move', () => {
   const b = new Board(new MockBackend({ config: QUIET }), START);
-  b.hello();
+  b.start();
   const turn = (from, to) => {
     b.move(from, to).press();
     const { from: f, to: t } = b.backend.db.step;
@@ -220,23 +228,31 @@ test('putting the pieces back takes back the move', () => {
   assert.equal(r.body.state, 'await_player');
   assert.equal(b.backend.db.game.moves.length, 2);
   b.occ = new Set(START);
-  assert.deepEqual(voiceKeys(b.report()), ['game_start']);
+  assert.deepEqual(voiceKeys(b.report()), ['choose_side']);
   assert.equal(b.backend.db.game.moves.length, 0);
 });
 
-test('black chosen on the card page: the computer starts after the signal', () => {
-  const be = new MockBackend({ config: QUIET });
-  const b = new Board(be, START);
+test('black in front: the light moves to the far side, the computer starts', () => {
+  const b = new Board(new MockBackend({ config: QUIET }), START);
   b.hello();
-  assert.equal(be.useCard('easy', 'b'), 'now');
-  let r = b.report();
+  let r = b.choose();
+  assert.ok(r.body.leds.every((l) => l.sq[1] >= '7'));
+  r = b.press();
   assert.deepEqual(voiceKeys(r), ['game_start_black']);
-  assert.equal(r.body.leds.length, 64);
+  assert.equal(r.body.poll_ms, 1500);
+  assert.equal(r.body.game.side, 'b');
+  assert.equal(r.body.game.flip, true);
   r = b.report();
   assert.equal(r.body.state, 'await_opponent_sync');
-  assert.equal(r.body.game.side, 'b');
-  assert.equal(be.useCard('easy', 'w'), 'now');
-  assert.deepEqual(voiceKeys(b.report()), ['game_start']);
+  const [from, to] = [r.body.trail.path[0], r.body.trail.path.at(-1)];
+  assert.ok(from[1] >= '7' && to[1] >= '5', 'white moves on the far side');
+  assert.equal(b.choose().body.state, 'choose_side', 'nobody moved yet: choose again');
+  b.press(); r = b.report();
+  r = b.move(r.body.trail.path[0], r.body.trail.path.at(-1)).report();
+  assert.deepEqual(voiceKeys(r), ['your_turn']);
+  assert.ok(r.body.leds.every((l) => l.sq[1] <= '2'), 'the player has the near side');
+  r = b.move('e2', 'e4').press();
+  assert.match(b.backend.db.game.moves[1], /^d7d5$/);
 });
 
 test('cards: at once before the first move, otherwise for the next game', () => {
@@ -247,11 +263,12 @@ test('cards: at once before the first move, otherwise for the next game', () => 
   let r = b.report();
   assert.deepEqual(voiceKeys(r), ['opponent_family']);
   assert.equal(r.body.game.mode, 'two_player');
+  b.press();
   b.move('e2', 'e4').press();
   assert.equal(be.useCard('strong'), 'next_game');
   assert.equal(b.report().body.game.mode, 'two_player');
   b.bootId = 'ffff0000'; b.occ = new Set(START); b.events = []; b.seq = 0;
   r = b.hello();
-  assert.deepEqual(voiceKeys(r), ['hello', 'opponent_strong', 'game_start']);
+  assert.deepEqual(voiceKeys(r), ['hello', 'opponent_strong', 'choose_side']);
   assert.equal(r.body.game.level, 1);
 });

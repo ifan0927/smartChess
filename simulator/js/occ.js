@@ -53,6 +53,17 @@ export function occFromChess(chess) {
   return occFromSquares(sq);
 }
 
+/** The square after turning the board by 180 degrees: a1 <-> h8. */
+export const turnSq = (sq) => FILES[7 - FILES.indexOf(sq[0])] + (9 - Number(sq[1]));
+
+/** Squares from one to the other, both included; only the two ends for a knight. */
+export function squarePath(from, to) {
+  const [x, y, X, Y] = [FILES.indexOf(from[0]), Number(from[1]), FILES.indexOf(to[0]), Number(to[1])];
+  const n = Math.max(Math.abs(X - x), Math.abs(Y - y));
+  if (X !== x && Y !== y && Math.abs(X - x) !== Math.abs(Y - y)) return [from, to];
+  return Array.from({ length: n + 1 }, (_, i) => FILES[x + ((X - x) / n) * i] + (y + ((Y - y) / n) * i));
+}
+
 export const START_OCC = 0xffff00000000ffffn;
 
 /** Standard start position as {square: pieceCode}, pieceCode like "wK", "bp". */

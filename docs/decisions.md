@@ -3,7 +3,7 @@
 ## Settled
 - Board MCU: ESP32-S3 N16R8 (ESP32-C3 for experiments). No Raspberry Pi.
 - Backend: Go on Cloud Run `asia-east1`, Firestore for state.
-- v1 move confirmation: physical confirm button.
+- v1 move confirmation: physical confirm button (two buttons since 2026-12-31, see below).
 - Board <-> backend protocol v1 (2026-12-13), see `protocol/README.md`:
   single `POST /v1/report` for every change + `POST /v1/hello` + `GET /v1/voice/{id}`;
   `boot_id` + `seq` for idempotent retries; `commit` flag clears the board's event buffer;
@@ -17,25 +17,45 @@
   framework; `notnil/chess` for the rules; storage behind an interface (local JSON files now,
   Firestore later). The state is loaded and saved on every request.
 - Draws by threefold repetition and the fifty-move rule end the game automatically.
-- Opponent: Stockfish when installed, otherwise a small built-in engine (also the fallback).
+- Opponent: Stockfish when installed, otherwise a small built-in engine (also the fallback). The deployed
+  backend must include Stockfish: the built-in "strong" level repeats its openings.
 - No knob (accepted 2026-12-26). Volume and brightness use defaults until the parents' web page.
 - Simpler play flow for a child (I-Fan, 2026-12-31), replaces the menus of 2026-12-26:
   - Every power-on is a new game; a network loss still continues the game (resync).
-  - A press confirms every move, no automatic acceptance. One button, no long press.
+  - A press confirms every move, no automatic acceptance. No long press.
   - No menus: the opponent comes from a character card, everything else from the pieces
     (`protocol/README.md` §4.2). No resign, no "normal" level, no grandparent mode.
-  - Three LED colors, see `led-colors.md` (basis for the printed guide). Legal squares light
+  - One meaning per LED color, see `led-colors.md` (basis for the printed guide). Legal squares light
     up in every mode.
 - No help button (I-Fan, 2026-12-31): a press without a move does nothing. The code stays
   behind the backend option `-hints`. Legal squares and the other guidance stay.
 - No offline play in the first version (I-Fan, 2026-12-31). Instead the board stores the
   nephew's home Wi-Fi and the parents' phone hotspots (the firmware keeps up to 5).
-- The player's side is chosen on the card's web page, white by default (proposed 2026-12-31,
-  I-Fan to try). It replaces the hidden gesture with the black king.
+- Two buttons (I-Fan, 2026-12-31, after trying the demo): white = confirm, black = choose. White light
+  means "press the white button". The black one moves the light to the side where the white
+  pieces stand, or shows the last move again; it can never change a running game.
+  - The player always sits at the buttons. With black in front the backend turns the squares
+    (`flip`), so nobody has to turn the board.
+  - A soft yellow glow on the player's pieces says whose turn it is.
+  - This replaces choosing the side on the card's web page.
+  - Electrical: `protocol/README.md` §4.2; main board v0.2 has GPIO 4 (confirm) and GPIO 8 (choose).
 - Character cards (I-Fan, 2026-12-31): read by the parents' phones (NFC, web page of the
   backend), not wired to the board. A separate reader may follow and use the same endpoint.
 
 ## Open
+- [ ] Firmware, second button: read GPIO 8, send `src:"choose"`, ignore both pressed together.
+- [ ] Firmware, lights: `trail`, `fx` `breathe` / `glow`, `anim` `ready` / `start` (protocol §5). Until then
+  it shows the plain `leds`, which are enough to play.
+- [ ] Network delay. Every light after a lift comes from the backend: 80 ms debounce + one round trip.
+  The backend itself needs 2–4 ms for it (measured locally, without Firestore); the round trip from
+  the nephew's home is unknown. PR 8 already reuses the HTTPS connection. Proposed, in this order:
+  1. Firmware lights the lifted square softly in yellow at once, and dims the white square on a
+     press, until the response arrives. No protocol change.
+  2. If it still feels slow: the response at the start of a turn also carries the legal squares of
+     every piece (`"legal":{"e2":["e3","e4"]}`, below 1 KB in normal positions), and the firmware lights them
+     without asking. The backend's next response stays the authority.
+  3. On Cloud Run: one warm instance (`min-instances`) while the board is in use, if cold starts hurt;
+     check the price first.
 - [ ] Firmware: dim the LEDs when nobody plays (proposed: dim after 5 min, off after 30 min, back at
   the first touch, the game stays). Do it when the main firmware drives the strip LEDs.
 - [ ] Firmware framework (Arduino / ESP-IDF / PlatformIO / other)

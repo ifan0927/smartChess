@@ -29,7 +29,7 @@
           "type": "object",
           "required": ["src", "event"],
           "properties": {
-            "src": {"const": "clock"},
+            "src": {"enum": ["clock", "choose"], "description": "clock = confirm (white button), choose = black button"},
             "event": {"enum": ["press", "long"]}
           },
           "additionalProperties": false

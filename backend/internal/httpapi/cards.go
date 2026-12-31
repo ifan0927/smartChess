@@ -5,25 +5,21 @@ import (
 	"crypto/rand"
 	_ "embed"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"html/template"
-	"io"
 	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
 
 	"github.com/ifan0927/smartchess/backend/internal/game"
-	"github.com/ifan0927/smartchess/backend/internal/rules"
 )
 
 // Character cards. Each NFC card (or QR code) holds the address /c/<code>. A phone opens
-// the page, the page sends the POST, and the board picks up its new opponent. The page can
-// send another one to let the player have black.
+// the page, the page sends the POST, and the board picks up its new opponent.
 //
-// The code is the only secret: whoever has it can choose the opponent and the side
-// of the player on one board, and nothing else. Removing it from the configuration disables the card.
+// The code is the only secret: whoever has it can choose the opponent of one board,
+// and nothing else. Removing it from the configuration disables the card.
 
 // Card is what a code stands for.
 type Card struct{ Board, Opponent string }
@@ -154,16 +150,8 @@ func (s *Server) useCard(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusNotFound, "unknown_card")
 		return
 	}
-	var req struct {
-		Side string `json:"side"`
-	}
-	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req)
-	if err != nil && !errors.Is(err, io.EOF) || req.Side != "" && req.Side != rules.White && req.Side != rules.Black {
-		fail(http.StatusBadRequest, "bad_request")
-		return
-	}
 	now, err := s.update(r.Context(), c.Board, func(st *game.State) (any, error) {
-		return st.SelectOpponent(c.Opponent, req.Side, s.Machine.Now()), nil
+		return st.SelectOpponent(c.Opponent, s.Machine.Now()), nil
 	})
 	if err != nil {
 		slog.Error("card failed", "board", c.Board, "err", err)

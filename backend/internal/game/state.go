@@ -1,8 +1,13 @@
 // Package game is the state machine of one board: setup guidance, move detection, the
 // opponent's turn, help, takebacks and keeping the physical board in sync.
 //
-// The player has the pieces and one button. There are no menus: who to play against is
-// chosen outside the board (SelectOpponent), everything else follows from the pieces.
+// The player has the pieces and two buttons: confirm (white) and choose (black). There are no
+// menus: who to play against is chosen outside the board (SelectOpponent), which side white
+// stands on with the choose button, everything else follows from the pieces.
+//
+// The player always sits at the buttons, next to rank 1 of the board. If white stands on the
+// far side (Flip), the board's a1 is h8 of the game: squares are turned when a request comes
+// in and when the response goes out, everything in between is in squares of the game.
 //
 // It has no I/O of its own. State is plain data that the caller loads before and saves
 // after every request, so any backend instance can handle the next request.
@@ -20,6 +25,7 @@ import (
 // Phases of the board. The finer protocol states are derived from the rest of State.
 const (
 	PhaseSetup = "setup" // placing the pieces for a new game
+	PhaseSide  = "side"  // all pieces are there: where is white?
 	PhasePlay  = "play"  // a game is running
 	PhaseOver  = "over"  // showing the result
 )
@@ -63,8 +69,8 @@ type State struct {
 
 	// Opponent is who the next game is against. It stays until another card is used.
 	Opponent string `json:"opponent"`
-	// Side is what the player has in games against the computer, chosen with the opponent.
-	Side string `json:"side"`
+	// Flip means that the white pieces stand on the far side, away from the buttons.
+	Flip bool `json:"flip,omitempty"`
 	// Announce is set by a card until the board has said the opponent's name.
 	Announce bool `json:"announce,omitempty"`
 
@@ -88,8 +94,6 @@ type State struct {
 	// or with Restore the game that was running.
 	Tidying bool `json:"tidying,omitempty"`
 	Restore bool `json:"restore,omitempty"`
-	// Cue is set in the one response that says "ready, let's go" with the whole board.
-	Cue bool `json:"cue,omitempty"`
 
 	// ActiveAt is when somebody last touched the board or used a card.
 	ActiveAt time.Time `json:"active_at,omitzero"`
@@ -100,7 +104,7 @@ type State struct {
 	Session Session `json:"session"`
 }
 
-// Session tracks the board connection.
+// Session tracks the board connection. Its squares are those of the board, never turned.
 type Session struct {
 	BootID   string          `json:"boot_id"`
 	LastSeq  int64           `json:"last_seq"`
@@ -152,28 +156,41 @@ type Step struct {
 func New() *State {
 	return &State{
 		Settings: protocol.Settings{Volume: 6, Brightness: 40},
-		Opponent: OpponentEasy, Side: rules.White,
+		Opponent: OpponentEasy,
 	}
 }
 
 // Waiting reports whether nobody has moved a piece in this game yet, not even for the
-// computer, so that a new opponent or side applies at once.
+// computer, so that a new opponent applies at once and the
+// player may still choose the other side.
 func (s *State) Waiting() bool {
 	if s.Phase != PhasePlay || s.Game == nil || len(s.Game.Moves) == 0 {
 		return true
 	}
-	return len(s.Game.Moves) == 1 && s.Step != nil && s.Game.Side == rules.Black && s.Session.LastOcc == s.Base
+	return len(s.Game.Moves) == 1 && s.Step != nil && s.Game.Side == rules.Black && s.turned(s.Session.LastOcc) == s.Base
 }
 
-// SelectOpponent is what a character card does. An empty side is the card itself: the
-// player gets white and the board says the name. It returns false if the running game goes
+// SelectOpponent is what a character card does. It returns false if the running game goes
 // on as it is and the choice only applies to the next one.
-func (s *State) SelectOpponent(name, side string, now time.Time) bool {
-	if side == "" {
-		side, s.Announce = rules.White, true
-	}
-	s.Opponent, s.Side, s.ActiveAt = name, side, now
+func (s *State) SelectOpponent(name string, now time.Time) bool {
+	s.Opponent, s.Announce, s.ActiveAt = name, true, now
 	return s.Waiting()
+}
+
+// turned converts an occupancy between the squares of the board and those of the game.
+func (s *State) turned(o protocol.Occ) protocol.Occ {
+	if s.Flip {
+		return o.Rotate()
+	}
+	return o
+}
+
+// turnedSq converts one square, like turned.
+func (s *State) turnedSq(sq protocol.Square) protocol.Square {
+	if s.Flip {
+		return sq.Rotate()
+	}
+	return sq
 }
 
 func touches(from, to protocol.Square, extra []protocol.Square) protocol.Occ {

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"maps"
 	"math/rand/v2"
 	"net/http/httptest"
 	"slices"
@@ -18,6 +19,8 @@ import (
 )
 
 const (
+	ledWhite = "#FFFFFF"
+	ledGlow  = "#FFBE00 glow"
 	ledBlue  = "#0080FF"
 	ledGreen = "#00FF00"
 	ledRed   = "#FF0000 blink"
@@ -37,14 +40,16 @@ func TestWholeGameAgainstAI(t *testing.T) {
 	b.want("setup", "setup_start")
 	b.place("a1", b.lift("a4"))
 	b.report(nil)
-	b.want("await_player", "game_start") // no press needed
-	if g := b.last.Game; g.Level != 0 || g.Side != "w" || g.Mode != "vs_ai" {
+	b.want("choose_side", "choose_side")
+	if b.last.Anim != "ready" {
 		t.Errorf("%s", b.raw)
 	}
-	b.wantCue()
-	b.report(nil)
-	b.want("await_player") // then the pieces that may move glow
-	if len(b.last.LEDs) != 16 || b.led("a1") != "#003800" || b.led("h2") != "#003800" {
+	b.begin("white")
+	if g := b.last.Game; g.Level != 0 || g.Side != "w" || g.Mode != "vs_ai" || g.Flip {
+		t.Errorf("%s", b.raw)
+	}
+	b.want("await_player")
+	if len(b.last.LEDs) != 16 || b.led("a1") != ledGlow || b.led("h2") != ledGlow || b.last.Anim != "" {
 		t.Errorf("%v", b.last.LEDs)
 	}
 	b.lift("e2")
@@ -59,6 +64,10 @@ func TestWholeGameAgainstAI(t *testing.T) {
 	b.ai.moves = strings.Fields("e7e5 b8c6 g8f6")
 	for _, m := range [][2]string{{"e2e4", "e7e5"}, {"f1c4", "b8c6"}, {"d1h5", "g8f6"}} {
 		b.move(m[0])
+		b.report(nil)
+		if b.led(m[0][2:]) != "#FFFFFF breathe" || len(b.last.LEDs) != 1 {
+			t.Errorf("confirm: %v", b.last.LEDs)
+		}
 		b.press()
 		b.want("await_opponent_sync", "opponent_moved")
 		if b.led(m[1][:2]) != ledBlue || b.led(m[1][2:]) != ledBlue+" blink" {
@@ -66,16 +75,21 @@ func TestWholeGameAgainstAI(t *testing.T) {
 		}
 		b.move(m[1])
 		b.report(nil)
-		b.want("await_player")
+		b.want("await_player", "your_turn")
 		b.wantSame()
 	}
 	b.move("h5f7")
 	b.press()
 	b.want("game_over", "win")
-	if b.last.Anim != "celebrate" || b.last.Game != nil || b.led("e8") != "#FF0000" {
+	if b.last.Anim != "celebrate" || b.last.Game != nil || len(b.last.LEDs) != 26 || b.led("c8") != "#FFBE00" {
 		t.Errorf("%s", b.raw)
 	}
-	b.report(nil)
+	b.press()
+	b.want("game_over") // the buttons do nothing here
+	b.choose()
+	if b.trail() != "" {
+		t.Error(b.trail())
+	}
 	b.want("game_over") // no repeated voice or animation
 
 	// Tidying up leads to the next game.
@@ -84,7 +98,7 @@ func TestWholeGameAgainstAI(t *testing.T) {
 	b.want("setup", "setup_start")
 	b.pieces = startPieces()
 	b.report(nil)
-	b.want("await_player", "game_start")
+	b.want("choose_side", "choose_side")
 }
 
 func TestPlayerBlackLoses(t *testing.T) {
@@ -92,19 +106,31 @@ func TestPlayerBlackLoses(t *testing.T) {
 	b.ai.moves = strings.Fields("e2e4 d1h5 f1c4 h5f7")
 	b.start("easy", "black")
 	b.want("await_opponent_sync") // the start already said who moves
+	if b.trail() != "e2 e3 e4 #0080FF" || b.last.LEDs[0].Sq.String() != "d7" {
+		t.Errorf("%s", b.raw)
+	}
 	b.move("e2e4")
 	b.report(nil)
+	b.want("await_player", "your_turn")
 	for _, m := range [][2]string{{"e7e5", "d1h5"}, {"b8c6", "f1c4"}, {"g8f6", "h5f7"}} {
-		b.want("await_player")
+		b.want("await_player", "your_turn")
 		b.move(m[0])
 		b.press()
-		b.want("await_opponent_sync", "opponent_moved")
+		if m[1] == "h5f7" {
+			b.want("await_opponent_sync", "opponent_captures")
+		} else {
+			b.want("await_opponent_sync", "opponent_moved")
+		}
 		b.move(m[1])
 		b.report(nil)
 	}
 	b.want("game_over", "lose")
 	if b.last.Anim != "" || b.led("e8") != "#FF0000" {
 		t.Errorf("%s", b.raw)
+	}
+	b.choose()
+	if b.trail() != "h5 g6 f7 #0080FF x2" {
+		t.Error(b.trail())
 	}
 }
 
@@ -186,7 +212,7 @@ func TestIllegalMove(t *testing.T) {
 	b.place("d7", own)
 	b.report(nil)
 	b.want("await_player")
-	if !b.last.Commit || len(b.last.LEDs) != 0 {
+	if !b.last.Commit || len(b.last.LEDs) != 16 || b.led("a7") != ledGlow {
 		t.Errorf("not cleared: %s", b.raw)
 	}
 	b.wantSame()
@@ -201,6 +227,9 @@ func TestCheck(t *testing.T) {
 	b.want("await_player", "check")
 	if b.led("e8") != "#FF0000" {
 		t.Errorf("king not lit: %v", b.last.LEDs)
+	}
+	if b.trail() != "h5 g6 f7 e8 #FF0000 x2" || len(b.last.LEDs) != 2 || b.led("g7") != "#664C00" {
+		t.Errorf("attack and rescue not shown: %s", b.raw)
 	}
 	b.move("a7a6")
 	b.press()
@@ -246,7 +275,10 @@ func TestOpponentCaptureIsNotDoneWhileThePieceIsInHand(t *testing.T) {
 	b.report(nil)
 	b.move("e4d5")
 	b.press()
-	b.want("await_opponent_sync", "opponent_moved")
+	b.want("await_opponent_sync", "opponent_captures")
+	if b.trail() != "" {
+		t.Errorf("first the red light: %s", b.raw)
+	}
 	q := b.lift("d8")
 	b.report(nil)
 	b.want("await_opponent_sync")
@@ -255,7 +287,7 @@ func TestOpponentCaptureIsNotDoneWhileThePieceIsInHand(t *testing.T) {
 	b.want("await_opponent_sync")
 	b.place("d5", q)
 	b.report(nil)
-	b.want("await_player")
+	b.want("await_player", "your_turn")
 	b.wantSame()
 }
 
@@ -281,7 +313,7 @@ func TestOpponentCaptureAcrossReconnects(t *testing.T) {
 		b.want("await_opponent_sync")
 		b.place("d5", q)
 		b.report(nil)
-		b.want("await_player")
+		b.want("await_player", "your_turn")
 		b.wantSame()
 	}
 }
@@ -322,7 +354,7 @@ func TestLostCommitThenResync(t *testing.T) {
 	b.lift("d5")
 	b.place("d5", q)
 	b.report(nil)
-	b.want("await_player")
+	b.want("await_player", "your_turn")
 	b.wantSame()
 }
 
@@ -347,7 +379,7 @@ func TestKnockedPieceDuringOpponentMove(t *testing.T) {
 	b.want("await_opponent_sync", "opponent_moved")
 	b.move("e7e5")
 	b.report(nil)
-	b.want("await_player")
+	b.want("await_player", "your_turn")
 }
 
 const toPromotion = "a2a4 b7b5 a4b5 a7a6 b5a6 g8f6 a6a7 f6g8"
@@ -361,7 +393,7 @@ func (b *board) playVsAI(moves string) {
 		b.press()
 		b.move(f[i+1])
 		b.report(nil)
-		b.want("await_player")
+		b.want("await_player", "your_turn")
 	}
 }
 
@@ -385,7 +417,7 @@ func TestPromotionSwapIsNotOutOfSync(t *testing.T) {
 	b.want("await_opponent_sync")
 	b.move("g8f6")
 	b.report(nil)
-	b.want("await_player")
+	b.want("await_player", "your_turn")
 	b.wantSame()
 }
 
@@ -406,7 +438,7 @@ func TestPromotedPieceIsCapturedAfterTheSwap(t *testing.T) {
 	b.lift("b8")
 	b.place("b8", r)
 	b.report(nil)
-	b.want("await_player")
+	b.want("await_player", "your_turn")
 	b.wantSame()
 }
 
@@ -451,7 +483,7 @@ func TestTakeback(t *testing.T) {
 		b.ai.moves = []string{"d8d5"}
 		b.move("e4d5")
 		b.press()
-		b.want("await_opponent_sync", "opponent_moved")
+		b.want("await_opponent_sync", "opponent_captures")
 		if b.led("d5") != ledRed || b.led("d8") != ledBlue {
 			t.Errorf("take the piece away first: %v", b.last.LEDs)
 		}
@@ -493,7 +525,7 @@ func TestTakeback(t *testing.T) {
 		b.want("await_opponent_sync", "opponent_moved")
 		b.move("e4e2")
 		b.report(nil)
-		b.want("await_player", "game_start")
+		b.want("await_player") // the same game and side
 		b.wantSame()
 	})
 	t.Run("while the computer thinks", func(t *testing.T) {
@@ -575,11 +607,8 @@ func TestHelp(t *testing.T) {
 	}
 	b.srv.Machine.Help = true
 	b.reboot()
-	b.quickPress() // out of habit, to start the game
-	if b.state().Hint != nil {
-		t.Errorf("%v", b.last.LEDs)
-	}
-	b.quickPress() // this one counts
+	b.begin("white")
+	b.press()
 	b.want("await_player")
 	if b.led("g1") != ledBlue+" blink" || b.led("f3") != "" {
 		t.Errorf("first press: which piece: %v", b.last.LEDs)
@@ -612,62 +641,86 @@ func TestHoldingTheButtonIsAPress(t *testing.T) {
 	}
 }
 
-func TestChoosingBlack(t *testing.T) {
+func TestChoosingTheSide(t *testing.T) {
 	b := newBoard(t)
-	b.ai.moves = strings.Fields("e2e4 d2d4 c2c4")
+	b.ai.moves = strings.Fields("e2e4 d2d4 g1f3")
 	b.start("easy", "black")
 	b.want("await_opponent_sync")
-	if b.last.Game.Side != "b" || b.led("e2") != ledBlue {
+	if g := b.last.Game; g.Side != "b" || !g.Flip || b.led("e2") != ledBlue {
 		t.Errorf("%s", b.raw)
 	}
-	if a := b.side("easy", "w"); a != "now" { // changed their mind
-		t.Error(a)
-	}
-	b.report(nil)
-	b.want("await_player", "game_start")
-	b.wantCue()
-	if b.last.Game.Side != "w" || b.moves() != "" {
-		t.Errorf("%s", b.raw)
-	}
-	b.side("easy", "b")
-	b.report(nil)
+	b.choose() // the wrong side after all: nobody has moved yet
+	b.want("choose_side", "choose_side")
+	b.wantSide(true)
+	b.choose()
+	b.choose()
+	b.wantSide(true)
+	b.press()
 	b.want("opponent_thinking", "game_start_black")
-	b.wantCue()
 	b.report(nil)
 	b.move("d2d4")
 	b.report(nil)
-	b.want("await_player")
-	if a := b.side("easy", "w"); a != "next_game" {
-		t.Error(a)
+	b.want("await_player", "your_turn")
+
+	// Now the button only shows the move again.
+	for range 3 {
+		b.choose()
+		b.want("await_player")
+		if b.trail() != "d2 d3 d4 #0080FF x2" {
+			t.Error(b.trail())
+		}
 	}
 	b.report(nil)
-	if b.last.Game.Side != "b" || b.moves() != "d2d4" {
-		t.Errorf("%s", b.raw)
+	if b.trail() != "" {
+		t.Error("the replay is sent once")
 	}
-	b.move("e7e5")
+	b.lift("e7")
+	b.report(nil)
+	if b.led("e5") != ledGreen || len(b.last.LEDs) != 2 {
+		t.Errorf("%v", b.last.LEDs)
+	}
+	b.place("e5", chess.BlackPawn)
+	b.choose()
+	if b.trail() != "e7 e6 e5 #FFFFFF x2" || b.moves() != "d2d4" {
+		t.Errorf("%s %s", b.trail(), b.moves())
+	}
 	b.press()
-	b.pieces = startPieces()
+	b.wantTurn("g1f3")
+
+	// The next game starts with white in front again.
+	b.pieces, b.flip = startPieces(), false
 	b.report(nil)
-	b.want("await_player", "game_start")
-	if b.last.Game.Side != "w" {
-		t.Errorf("%s", b.raw)
+	b.want("choose_side", "choose_side")
+	b.wantSide(false)
+
+	// A piece in hand interrupts the choice.
+	b.lift("e2")
+	b.press()
+	b.want("setup")
+	b.place("e2", chess.WhitePawn)
+	b.report(nil)
+	b.begin("white")
+	b.choose()
+	b.wantSide(false)
+}
+
+func (b *board) wantTurn(uci string) {
+	b.t.Helper()
+	b.want("await_opponent_sync", "opponent_moved")
+	if !strings.HasSuffix(b.moves(), uci) {
+		b.t.Error(b.moves())
 	}
+	b.wantStepTrail(uci)
+	b.move(uci)
+	b.report(nil)
+	b.want("await_player", "your_turn")
+	b.wantSame()
+}
 
-	// Black stays for the next games, until a card is used again.
-	b.side("easy", "b")
-	b.reboot()
-	b.want("opponent_thinking", "hello", "game_start_black")
-	b.tap("strong")
-	b.report(nil)
-	b.want("await_player", "opponent_strong", "game_start")
-
-	// The king is just a king.
-	k := b.lift("e8")
-	b.report(nil)
-	b.place("e8", k)
-	b.report(nil)
-	if b.last.Game.Side != "w" || b.moves() != "" {
-		t.Errorf("%s", b.raw)
+func (b *board) wantStepTrail(uci string) {
+	b.t.Helper()
+	if want := uci[:2] + " " + uci[2:] + " #0080FF"; b.trail() != want {
+		b.t.Errorf("trail %q, want %q", b.trail(), want)
 	}
 }
 
@@ -679,7 +732,7 @@ func TestStartPositionIsANewGame(t *testing.T) {
 	id := b.last.Game.ID
 	b.pieces = startPieces()
 	b.report(nil)
-	b.want("await_player", "game_start")
+	b.want("choose_side", "choose_side")
 	if b.last.Game.ID == id || b.moves() != "" {
 		t.Errorf("%s", b.raw)
 	}
@@ -716,7 +769,7 @@ func TestTidyingUp(t *testing.T) {
 		if said != 1 {
 			t.Errorf("said %d things", said)
 		}
-		b.want("await_player", "game_start")
+		b.want("choose_side", "choose_side")
 		b.wantSame()
 	}
 }
@@ -796,7 +849,7 @@ func TestMissingPieces(t *testing.T) {
 	}
 	b.place("d4", chess.WhitePawn)
 	b.report(nil)
-	if len(b.last.LEDs) != 0 {
+	if len(b.last.LEDs) != 1 || b.led("d4") != "#FFFFFF breathe" {
 		t.Errorf("%v", b.last.LEDs)
 	}
 }
@@ -812,12 +865,13 @@ func TestCards(t *testing.T) {
 		t.Error(a)
 	}
 	b.report(nil)
-	b.want("await_player", "opponent_strong")
+	b.want("choose_side", "opponent_strong")
 	if b.last.Game.Level != 1 {
 		t.Errorf("%s", b.raw)
 	}
 	b.report(nil)
-	b.want("await_player") // said once
+	b.want("choose_side") // said once
+	b.begin("white")
 	b.playVsAI("e2e4 e7e5")
 	if b.last.PollMS != 0 {
 		t.Errorf("polls during the game: %s", b.raw)
@@ -833,14 +887,25 @@ func TestCards(t *testing.T) {
 	}
 	b.pieces = startPieces()
 	b.report(nil)
-	b.want("await_player", "opponent_family", "game_start")
+	b.want("choose_side", "opponent_family", "choose_side")
 	if b.last.Game.Mode != "two_player" {
 		t.Errorf("%s", b.raw)
 	}
 
+	// Before anybody moved, a card also replaces a computer that has shown its first move.
+	b.tap("easy")
+	b.report(nil)
+	b.begin("black")
+	b.want("await_opponent_sync")
+	b.tap("family")
+	b.report(nil)
+	b.want("await_player", "opponent_family", "game_start")
+	b.wantSame()
+	b.flip = false
+
 	// The opponent stays after a power cycle. An idle board stops asking.
 	b.reboot()
-	b.want("await_player", "hello", "game_start")
+	b.want("choose_side", "hello", "choose_side")
 	if b.last.Game.Mode != "two_player" {
 		t.Errorf("%s", b.raw)
 	}
@@ -878,11 +943,6 @@ func TestCardPage(t *testing.T) {
 		if w := do(m, "/c/"+code+"x"); w.Code != 404 {
 			t.Errorf("unknown code: %d", w.Code)
 		}
-	}
-	bad := httptest.NewRecorder()
-	b.h.ServeHTTP(bad, httptest.NewRequest("POST", "/c/"+code, strings.NewReader(`{"side":"x"}`)))
-	if bad.Code != 400 {
-		t.Error(bad.Code)
 	}
 	if w := do("GET", "/c/"); w.Code != 200 {
 		t.Error(w.Code)
@@ -1020,9 +1080,6 @@ func TestRandomGames(t *testing.T) {
 			b := newBoard(t)
 			mode := []string{"easy", "strong", "family"}[g%3]
 			side := []string{"white", "black"}[g%2]
-			if mode == "family" {
-				side = "white"
-			}
 			b.start(mode, side)
 			for n := 0; n < 120 && b.last.State != "game_over"; n++ {
 				b.randomTurn()
@@ -1045,6 +1102,9 @@ func (b *board) randomTurn() {
 	if err != nil {
 		b.t.Fatal(err)
 	}
+	if path := l.CheckPath(); l.InCheck() != (path != nil) || path != nil && path[len(path)-1] != l.King(l.Turn()) {
+		b.t.Fatalf("check %v, path %v in %s", l.InCheck(), path, l.FEN())
+	}
 	var legal []string
 	for _, m := range l.Legal() {
 		if !m.Promotion || strings.HasSuffix(m.UCI, "q") {
@@ -1052,7 +1112,7 @@ func (b *board) randomTurn() {
 		}
 	}
 	uci := legal[rand.IntN(len(legal))]
-	occupied := b.occ().Squares()
+	occupied := slices.Collect(maps.Keys(b.pieces))
 
 	switch rand.IntN(20) {
 	case 0: // pick up and put back
@@ -1088,6 +1148,16 @@ func (b *board) randomTurn() {
 		return
 	case 4:
 		b.undoRandom(l)
+		return
+	case 5: // the black button never changes a running game
+		if l.Len() < 2 {
+			return
+		}
+		b.choose()
+		b.want("await_player")
+		if b.trail() == "" || b.state().Game.Moves[l.Len()-1] != l.MoveAt(l.Len()-1).UCI {
+			b.t.Fatalf("no replay\n%s", b.raw)
+		}
 		return
 	}
 	b.move(uci)

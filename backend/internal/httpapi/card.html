@@ -13,9 +13,6 @@
   p { font-size: 19px; margin: 0; }
   button { margin-top: 24px; font: inherit; font-size: 20px; padding: 12px 28px; border: 0; border-radius: 28px;
            background: #a8321e; color: #fff; }
-  #sides { margin-top: 28px; }
-  #sides button { margin: 10px 6px 0; background: #fff; color: #3b2a17; border: 3px solid #d9c3a0; }
-  #sides button[aria-pressed="true"] { border-color: #a8321e; background: #ffe3d6; }
   [hidden] { display: none; }
 </style>
 </head>
@@ -23,10 +20,6 @@
 <div id="face">♟️</div>
 <h1 id="title">{{.Text}}</h1>
 <p id="note" role="status"></p>
-<div id="sides" hidden>
-  <p>小朋友要下哪一邊？</p>
-  <button data-side="w" aria-pressed="true">⚪ 白棋（先走）</button><button data-side="b" aria-pressed="false">⚫ 黑棋</button>
-</div>
 <button id="again" hidden>再試一次</button>
 <script nonce="{{.Nonce}}">
 (() => {
@@ -38,19 +31,15 @@
   if (!who) return;
   const $ = (id) => document.getElementById(id);
   const card = location.pathname;
-  const sides = document.querySelectorAll('[data-side]');
-  let side = ''; // the card alone means white
   async function send() {
     $('again').hidden = true;
     try {
-      const r = await fetch(card, { method: 'POST', body: side && JSON.stringify({ side }) });
+      const r = await fetch(card, { method: 'POST' });
       if (!r.ok) throw new Error(r.status);
       const { applies } = await r.json();
       $('face').textContent = who[0];
       $('title').textContent = who[1];
       $('note').textContent = applies === 'now' ? '可以回去下棋了' : '這盤先下完，下一盤就換過來';
-      sides.forEach((b) => b.setAttribute('aria-pressed', b.dataset.side === (side || 'w')));
-      $('sides').hidden = document.body.dataset.opponent === 'family';
       history.replaceState(null, '', '/c/'); // reloading this tab later must not send again
     } catch {
       $('title').textContent = '沒有連上棋盤';
@@ -59,7 +48,6 @@
     }
   }
   $('again').onclick = send;
-  sides.forEach((b) => { b.onclick = () => { side = b.dataset.side; send(); }; });
   // A browser may load the page ahead of time: wait until somebody looks at it.
   if (document.prerendering) document.addEventListener('prerenderingchange', send, { once: true });
   else send();

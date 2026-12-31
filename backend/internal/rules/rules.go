@@ -138,6 +138,64 @@ func (l *Line) InCheck() bool {
 	return len(l.moves) > 0 && l.moves[len(l.moves)-1].m.HasTag(chess.Check)
 }
 
+// Path lists the squares a move or an attack passes, both ends included. A knight only has
+// the two ends.
+func Path(from, to protocol.Square) []protocol.Square {
+	df, dr := int(to%8)-int(from%8), int(to/8)-int(from/8)
+	n := max(abs(df), abs(dr))
+	if n == 0 || df != 0 && dr != 0 && abs(df) != abs(dr) {
+		return []protocol.Square{from, to}
+	}
+	out := make([]protocol.Square, 0, n+1)
+	for i := range n + 1 {
+		out = append(out, protocol.Square(int(from)+i*(df/n+8*(dr/n))))
+	}
+	return out
+}
+
+func abs(x int) int { return max(x, -x) }
+
+// CheckPath is the path from a piece that gives check to the king, nil without check.
+func (l *Line) CheckPath() []protocol.Square {
+	if !l.InCheck() {
+		return nil
+	}
+	king, b := l.King(l.Turn()), l.pos().Board()
+	for sq := range protocol.Square(64) {
+		p := b.Piece(chess.Square(sq))
+		if p == chess.NoPiece || p.Color().String() == l.Turn() {
+			continue
+		}
+		path := Path(sq, king)
+		df, dr := int(king%8)-int(sq%8), int(king/8)-int(sq/8)
+		straight, diagonal := df == 0 || dr == 0, abs(df) == abs(dr)
+		hits := false
+		switch p.Type() {
+		case chess.Pawn:
+			forward := 1
+			if p.Color() == chess.Black {
+				forward = -1
+			}
+			hits = abs(df) == 1 && dr == forward
+		case chess.Knight:
+			hits = abs(df*dr) == 2
+		case chess.Bishop:
+			hits = diagonal
+		case chess.Rook:
+			hits = straight
+		case chess.Queen:
+			hits = straight || diagonal
+		}
+		for _, between := range path[1 : len(path)-1] {
+			hits = hits && b.Piece(chess.Square(between)) == chess.NoPiece
+		}
+		if hits {
+			return path
+		}
+	}
+	return nil
+}
+
 // SAN returns the moves in standard algebraic notation.
 func (l *Line) SAN() []string {
 	out := make([]string, len(l.moves))

@@ -12,7 +12,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** h1 is empty unless `ready`: the board then stays in setup, which commits everything. */
 function setup({ latencyMs = 40, ready = false } = {}) {
-  const backend = new MockBackend({ config: { aiVoiceChance: 0, waitPollMs: 0, cueMs: 0, help: true } });
+  const backend = new MockBackend({ config: { aiVoiceChance: 0, waitPollMs: 0, startMs: 100 } });
   const transport = new MockTransport(backend, { latencyMs });
   const log = [];
   const voice = new VoicePlayer({ catalog: {}, fetchAi: async () => ({ status: 204 }) });
@@ -48,7 +48,7 @@ test('lost response: retried with the same seq and body; backend replays', async
   // Shorten the board timeout for the test by patching the transport call.
   const post = transport.post.bind(transport);
   transport.post = (p, b) => post(p, b, { timeoutMs: 300 });
-  fw.input({ src: 'clock', event: 'press' });
+  fw.input({ src: 'choose', event: 'press' });
   await wait(1800); // timeout 300 ms + backoff 1 s
   await idle(fw);
   const r = log.filter((e) => e.path === '/v1/report');
@@ -56,8 +56,7 @@ test('lost response: retried with the same seq and body; backend replays', async
   assert.equal(r[0].error, 'timeout');
   assert.deepEqual(r[1].request, r[0].request);
   assert.equal(r[1].status, 200);
-  assert.ok(backend.db.hint);
-  assert.equal(backend.db.hint.showTo, undefined, 'the press counts once');
+  assert.equal(backend.db.flip, true, 'the press counts once');
 });
 
 test('events that happen while a request is in flight survive its commit', async () => {
@@ -105,7 +104,7 @@ test('a resync /hello says so and stays on the current screen', async () => {
   const { fw, log, transport } = setup({ ready: true });
   fw.boot();
   await idle(fw);
-  fw.input({ src: 'clock', event: 'press' }); // help: one light
+  fw.input({ src: 'clock', event: 'press' }); // starts the game
   await idle(fw);
   transport.faults.push('stale_seq');
   fw.input({ src: 'clock', event: 'press' });
@@ -114,7 +113,6 @@ test('a resync /hello says so and stays on the current screen', async () => {
   const hellos = log.filter((e) => e.path === '/v1/hello');
   assert.deepEqual(hellos.map((e) => e.request.reason), ['boot', 'resync']);
   assert.equal(fw.frame.state, 'await_player');
-  assert.equal(fw.frame.leds.filter((l) => l.c === '#0080FF').length, 1, 'still showing help');
   assert.equal(hellos[1].response.voice, undefined, 'no greeting');
 });
 
