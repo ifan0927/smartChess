@@ -2,6 +2,7 @@ package game
 
 import (
 	"github.com/ifan0927/smartchess/backend/internal/protocol"
+	"github.com/ifan0927/smartchess/backend/internal/rules"
 )
 
 // LED colors. There are only three, so that a child can remember them.
@@ -45,6 +46,10 @@ func (t *turn) protocolState() string {
 		return protocol.StateSetup
 	case t.Phase == PhaseOver:
 		return protocol.StateGameOver
+	case t.Tidying && t.Restore:
+		return protocol.StateOutOfSync
+	case t.Tidying:
+		return protocol.StateSetup
 	case t.Step != nil:
 		if t.Stray {
 			return protocol.StateOutOfSync
@@ -68,7 +73,11 @@ func (t *turn) frame() []protocol.LED {
 			f.set(t.line.King(t.Game.Loser), red, false)
 		}
 	case protocol.StateAwaitOpponentSync, protocol.StateOutOfSync:
-		t.stepFrame(f)
+		if t.Tidying {
+			f.diff(t.occ, t.target())
+		} else {
+			t.stepFrame(f)
+		}
 	case protocol.StateAwaitPlayer:
 		t.playerFrame(f)
 	}
@@ -133,12 +142,15 @@ func (t *turn) playerFrame(f *frame) {
 		}
 		return
 	}
-	if sq, ok := t.inHand(); ok {
+	if sq, ok := t.inHand(); ok && !t.putDown(sq, legal) {
 		for _, m := range legal {
 			if m.From == sq {
 				f.set(m.To, green, false)
 			}
 		}
+	}
+	for _, sq := range (t.Missing &^ t.occ).Squares() {
+		f.set(sq, green, false)
 	}
 	if t.Hint != nil {
 		f.set(t.Hint.From, blue, !t.Hint.ShowTo)
@@ -146,6 +158,20 @@ func (t *turn) playerFrame(f *frame) {
 			f.set(t.Hint.To, blue, true)
 		}
 	}
+}
+
+// putDown reports whether the piece from sq stands somewhere else again. After a capture
+// only the events show that.
+func (t *turn) putDown(sq protocol.Square, legal []rules.Move) bool {
+	if t.occ&^t.Base != 0 {
+		return true
+	}
+	for _, m := range legal {
+		if m.From == sq && landed(t.events, sq, m.To) {
+			return true
+		}
+	}
+	return false
 }
 
 // inHand is the player's own piece that was picked up last and is still missing.

@@ -205,7 +205,7 @@ func TestCaptureNeedsMoreThanOccupancy(t *testing.T) {
 	// Holding the capturing pawn looks like exd5 to the sensors.
 	p := b.lift("e4")
 	b.press()
-	b.want("await_player")
+	b.want("await_player", "out_of_sync")
 	b.place("e4", p)
 	b.play("d1g4 e7e6")
 
@@ -641,6 +641,122 @@ func TestStartPositionIsANewGame(t *testing.T) {
 	b.want("await_player", "game_start")
 	if b.last.Game.ID == id || b.moves() != "" {
 		t.Errorf("%s", b.raw)
+	}
+}
+
+// Packing up in the middle of a game must not be guided back into it.
+func TestTidyingUp(t *testing.T) {
+	want := startPieces()
+	for _, waiting := range []bool{false, true} { // on the player's turn, during the opponent's move
+		b := newBoard(t)
+		b.start("easy", "white")
+		b.playVsAI("e2e4 d7d5")
+		b.playVsAI("g1f3 g8f6")
+		moves := strings.Fields("e4e2 f3g1 d5d7 f6g8")
+		if waiting {
+			b.ai.moves = []string{"b8c6"}
+			b.move("d2d4")
+			b.press()
+			moves = append(moves, "d4d2")
+		}
+		said := 0
+		for i, m := range moves {
+			b.lift(m[:2])
+			b.report(nil)
+			if i >= 2 {
+				if b.last.State != "setup" || b.led(m[2:]) != ledGreen {
+					t.Errorf("%s: lights do not show the start position\n%s", m, b.raw)
+				}
+				said += len(b.voice())
+			}
+			b.place(m[2:], want[sq(m[2:])])
+			b.report(nil)
+		}
+		if said != 1 {
+			t.Errorf("said %d things", said)
+		}
+		b.want("await_player", "game_start")
+		b.wantSame()
+	}
+}
+
+func TestBoardFellOver(t *testing.T) {
+	b := newBoard(t)
+	b.start("easy", "white")
+	b.playVsAI("e2e4 d7d5")
+	game := map[protocol.Square]chess.Piece{}
+	for s, p := range b.pieces {
+		game[s] = p
+	}
+	for _, s := range strings.Fields("e4 d5 a1 b1 h8") {
+		b.lift(s)
+	}
+	b.place("h5", game[sq("a1")])
+	b.report(nil)
+	b.want("setup", "setup_start")
+	if b.led("e2") != ledGreen || b.led("h5") != ledRed || b.led("e4") != "" {
+		t.Errorf("%v", b.last.LEDs)
+	}
+	b.press() // no, we want to go on
+	b.want("out_of_sync", "out_of_sync")
+	if b.led("e4") != ledGreen || b.led("h5") != ledRed || b.led("e2") != "" {
+		t.Errorf("%v", b.last.LEDs)
+	}
+	b.lift("h5")
+	for i, s := range strings.Fields("a1 b1 h8 e4 d5") {
+		if i > 0 {
+			b.want("out_of_sync") // guided to the last piece
+		}
+		b.place(s, game[sq(s)])
+		b.report(nil)
+	}
+	b.want("await_player")
+	b.wantSame()
+	b.playVsAI("g1f3 g8f6")
+	b.wantSame()
+}
+
+func TestMissingPieces(t *testing.T) {
+	b := newBoard(t)
+	b.start("easy", "white")
+	b.playVsAI("e2e4 d7d5")
+
+	// Only the captured piece was taken away.
+	b.lift("d5")
+	b.press()
+	b.want("await_player", "out_of_sync")
+	if b.led("d5") != ledGreen || len(b.last.LEDs) != 1 {
+		t.Errorf("%v", b.last.LEDs)
+	}
+	b.place("d5", chess.BlackPawn)
+	b.report(nil)
+	b.want("await_player")
+
+	// A piece fell off and the player moves without noticing.
+	p := b.lift("a7")
+	b.move("g1f3")
+	b.press()
+	b.want("await_player", "out_of_sync")
+	if b.led("a7") != ledGreen || len(b.last.LEDs) != 1 {
+		t.Errorf("%v", b.last.LEDs)
+	}
+	b.place("a7", p)
+	b.ai.moves = []string{"g8f6"}
+	b.press()
+	b.want("await_opponent_sync", "opponent_moved")
+
+	// The lights for a piece in hand go out when it stands again.
+	b.move("g8f6")
+	b.report(nil)
+	b.lift("d2")
+	b.report(nil)
+	if b.led("d4") != ledGreen {
+		t.Errorf("%v", b.last.LEDs)
+	}
+	b.place("d4", chess.WhitePawn)
+	b.report(nil)
+	if len(b.last.LEDs) != 0 {
+		t.Errorf("%v", b.last.LEDs)
 	}
 }
 

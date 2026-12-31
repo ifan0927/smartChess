@@ -107,6 +107,8 @@ still held, no `press` follows) means the same as a short one.
 |---|---|
 | The player has moved a piece | Confirm the move |
 | Nothing has moved | Help: first press = which piece, second = also where to |
+| Pieces are gone from their squares and nothing else is wrong (still in hand, fallen off, only the captured piece taken away) | Light the squares that lack a piece |
+| Three or more pieces are off their squares in the middle of a game (packing up, board fell over) | Switch between the lights for the start position and the lights for the running game |
 | Setup | Repeat the instruction. The game starts by itself |
 | Opponent's move to be made on the board | Not needed. Repeats the instruction, or settles it if an event was missed |
 | Game over | Setup of the next game |
@@ -194,11 +196,11 @@ apply; `voice` and `anim:"celebrate"` are one-shot and only sent at the transiti
 
 | State | Meaning |
 |---|---|
-| `setup` | Guiding the initial setup: green = piece missing, blinking red = square should be empty. The game starts when it is complete |
+| `setup` | Guiding the initial setup: green = piece missing, blinking red = square should be empty. The game starts when it is complete. Also sent in the middle of a game while three or more pieces are off their squares: `game` is still the running game, which goes on if its position is restored |
 | `await_player` | Player's turn. The legal squares of a lifted piece are green. A press confirms the move |
 | `opponent_thinking` | Engine still computing; response carries `poll_ms` and usually `anim:"thinking"` |
 | `await_opponent_sync` | Opponent move shown: blue = piece to move, blinking blue = where to. A piece to be captured blinks red first. Detected automatically from `occ` + `events` (see below) |
-| `out_of_sync` | Other pieces are out of place while the opponent's move waits (knocked over, wrong piece moved). Green/red guidance to the position after that move |
+| `out_of_sync` | After a press during that tidying: guidance back to the running game. Otherwise other pieces are out of place while the opponent's move waits (knocked over, wrong piece moved). Green/red guidance to the position after that move |
 | `menu`, `promotion_select` | Reserved, not sent. v1 always promotes to a queen (voice `promote_queen`) |
 | `game_over` | Checkmate or draw. Moving a piece or a press leads to `setup` |
 

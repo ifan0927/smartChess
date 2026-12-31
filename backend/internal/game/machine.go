@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/bits"
 	"time"
 
 	"github.com/ifan0927/smartchess/backend/internal/protocol"
@@ -31,6 +32,9 @@ const (
 	waitPollFor = 10 * time.Minute
 	// settle is how long after the board went on by itself a press still means "done".
 	settle = 3 * time.Second
+	// tidyAt is how many pieces have to be off their squares to look like tidying up. No
+	// move and no single takeback of an ordinary move lifts more than two.
+	tidyAt = 3
 )
 
 // maxCarry bounds the events kept across reconnects.
@@ -255,6 +259,7 @@ func (t *turn) meetOpponent() {
 // settled makes the current occupancy the new base.
 func (t *turn) settled() {
 	t.Base, t.Step, t.Stray, t.Hint = t.occ, nil, false, nil
+	t.Tidying, t.Restore = false, false
 	t.SettledAt = t.m.Now()
 	t.clearIllegal()
 	t.done()
@@ -269,7 +274,7 @@ func (t *turn) justSettled() bool {
 	return just
 }
 
-func (t *turn) clearIllegal() { t.Illegal, t.IllegalSq = false, nil }
+func (t *turn) clearIllegal() { t.Illegal, t.IllegalSq, t.Missing = false, nil, 0 }
 
 // ---------------------------------------------------------------- play
 
@@ -295,6 +300,9 @@ func (t *turn) onPlay() error {
 			return t.advance()
 		}
 	}
+	if t.tidying(move != nil) {
+		return nil
+	}
 	if myTurn && t.confirm {
 		switch {
 		case t.occ == t.Base:
@@ -306,6 +314,46 @@ func (t *turn) onPlay() error {
 		return nil
 	}
 	return t.advance()
+}
+
+// tidying reports whether so many pieces are off their squares that the player is packing
+// up or the board fell over. A press switches between the lights for a new game and the
+// lights for the interrupted one.
+func (t *turn) tidying(isMove bool) bool {
+	missing := bits.OnesCount64(uint64(t.Base &^ t.occ))
+	was := t.Tidying
+	switch {
+	case isMove, t.occ == t.Base, t.occ == t.target():
+		t.Tidying = false
+	case !t.Restore:
+		t.Tidying = missing >= tidyAt
+	}
+	if !t.Tidying {
+		t.Restore = false
+		return false
+	}
+	switch {
+	case !was:
+		t.Stray = false
+		t.clearIllegal()
+		t.say("setup_start")
+	case t.confirm:
+		t.Restore = !t.Restore
+		if t.Restore {
+			t.say("out_of_sync")
+		} else {
+			t.say("setup_start")
+		}
+	}
+	return true
+}
+
+// target is how the board should look for the running game to go on.
+func (t *turn) target() protocol.Occ {
+	if t.Step != nil {
+		return t.Step.Expected
+	}
+	return t.Base
 }
 
 func (t *turn) opponentToMove() bool {
@@ -436,6 +484,15 @@ func (t *turn) playerIdle() {
 		t.done()
 		t.clearIllegal()
 	}
+	if t.occ&^t.Base != 0 {
+		// The piece in hand has landed: its old square no longer needs a light.
+		for _, sq := range t.Missing.Squares() {
+			if t.line.ColorAt(sq) == t.line.Turn() {
+				t.Missing &^= sq.Bit()
+			}
+		}
+	}
+	t.Missing &^= t.occ
 	if t.Illegal && t.occ&^t.Base == 0 && (t.IllegalSq == nil || !t.occ.Has(*t.IllegalSq)) {
 		t.clearIllegal()
 	}
@@ -549,7 +606,6 @@ func (t *turn) confirmMove(m rules.Move) error {
 }
 
 func (t *turn) rejectMove() {
-	added := t.occ &^ t.Base
 	var wrong *protocol.Square
 	if i := lastPlace(t.events); i >= 0 {
 		// A piece put on an occupied square: the occupancy only shows where it came from.
@@ -558,15 +614,38 @@ func (t *turn) rejectMove() {
 			wrong = &sq
 		}
 	}
-	if added == 0 && wrong == nil || t.halfDone(t.line.Legal()) != nil {
-		t.clearIllegal() // still moving: the lights already show how to go on
+	legal := t.line.Legal()
+	if t.halfDone(legal) != nil {
+		t.clearIllegal() // the lights already show how to go on
 		return
+	}
+	if wrong == nil {
+		if missing := t.missing(legal); missing != 0 {
+			t.clearIllegal()
+			t.Missing = missing
+			t.say("out_of_sync")
+			return
+		}
 	}
 	t.Illegal, t.IllegalSq = true, wrong
 	t.say("illegal_move")
 	if t.line.InCheck() {
 		t.say("check") // the usual reason why a normal-looking move is not allowed
 	}
+}
+
+// missing returns the squares that lack a piece when nothing else is wrong: pieces were
+// only taken away, or the player made a legal move and another piece has fallen off.
+func (t *turn) missing(legal []rules.Move) protocol.Occ {
+	if t.occ&^t.Base == 0 {
+		return t.Base &^ t.occ
+	}
+	for _, m := range legal {
+		if after := t.line.After(m); !m.Capture && t.occ.Has(m.To) && t.occ&^after == 0 {
+			return after &^ t.occ
+		}
+	}
+	return 0
 }
 
 // otherLifted reports whether a piece is missing somewhere other than sq that was picked

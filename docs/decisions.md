@@ -30,6 +30,8 @@
   backend), not wired to the board. A separate reader may follow and use the same endpoint.
 
 ## Open
+- [ ] Firmware: dim the LEDs when nobody plays (proposed: dim after 5 min, off after 30 min, back at
+  the first touch, the game stays). Do it when the main firmware drives the strip LEDs.
 - [ ] Firmware framework (Arduino / ESP-IDF / PlatformIO / other)
 - [ ] Offline engine + rules library on the ESP32
 - [ ] Deploy tooling (Cloud Run, Firestore store), Maia

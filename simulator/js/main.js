@@ -392,7 +392,8 @@ function guidance() {
   const g = fw.frame.game;
   const turn = g ? PIECE_NAMES[g.fen.split(' ')[1]] : '';
   switch (fw.frame.state) {
-    case 'setup': return '擺棋：綠燈要放棋子，紅燈要拿走。擺好就會自動開始。';
+    case 'setup': return '擺棋：綠燈要放棋子，紅燈要拿走。擺好就會自動開始。'
+      + (gameInfo?.game?.moves?.length && !gameInfo.game.result ? '想接著下剛才那盤：按一下「好了」，燈會改成那盤的位置。' : '');
     case 'await_player': {
       const first = g && g.fen.startsWith('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w') && g.mode === 'vs_ai';
       return `${complaint ? voiceCatalog.illegal_move + ' ' : ''}輪到${turn}：走完按「好了」。還沒動棋子時按 = 幫忙（再按一次會亮要走到哪裡）。`

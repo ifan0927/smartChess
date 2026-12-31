@@ -78,7 +78,14 @@ type State struct {
 	// Illegal is set after a rejected move, until the wrong piece is picked up again.
 	Illegal   bool             `json:"illegal,omitempty"`
 	IllegalSq *protocol.Square `json:"illegal_sq,omitempty"`
-	Hint      *Hint            `json:"hint,omitempty"`
+	// Missing are the squares to light after a press while pieces were gone.
+	Missing protocol.Occ `json:"missing,omitzero"`
+	Hint    *Hint        `json:"hint,omitempty"`
+	// Tidying is set while many pieces are off their squares in the middle of a game:
+	// somebody packs up or the board fell over. The lights then show the start position,
+	// or with Restore the game that was running.
+	Tidying bool `json:"tidying,omitempty"`
+	Restore bool `json:"restore,omitempty"`
 
 	// ActiveAt is when somebody last touched the board or used a card.
 	ActiveAt time.Time `json:"active_at,omitzero"`
