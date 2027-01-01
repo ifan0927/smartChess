@@ -385,7 +385,7 @@ async function refreshGame() {
 }
 
 const MODES = { vs_ai: '跟電腦下', two_player: '跟家人下' };
-const LEVELS = ['簡單', '厲害'];
+const LEVELS = ['簡單', '厲害', '新手'];
 const REASONS = {
   checkmate: '將死', stalemate: '逼和', insufficient_material: '子力不足', threefold_repetition: '同一局面出現三次',
   fifty_moves: '五十步沒有吃子或動兵',

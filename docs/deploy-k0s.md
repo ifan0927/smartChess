@@ -10,10 +10,10 @@
 |---|---|
 | 平台 | `linux/amd64` |
 | Port | `8080`，HTTP |
-| 健康檢查 | `GET /healthz` 回 200。readiness 和 liveness 都用它；只代表程式活著，不檢查 Stockfish |
+| 健康檢查 | `GET /healthz` 回 200。readiness 和 liveness 都用它；只代表程式活著，不檢查對手引擎 |
 | 資料目錄 | `/data`，每塊棋盤一個小 JSON 檔。映像檔以 uid/gid 65532 執行，這個目錄要能寫入 |
 | 副本數 | **固定 1**，`strategy: Recreate`。存檔和 rate limit 都只認得一個 process |
-| 記憶體 | request `192Mi`，limit `256Mi`（實測見下面） |
+| 記憶體 | request `224Mi`，limit `256Mi`（實測見下面）。節點有餘裕時 limit 給 `320Mi` 更安心 |
 | CPU | request `100m`，limit `1` |
 | 對外連線 | 目前不需要。之後加 AI 語音時才要開放 |
 | root 檔案系統 | 可以唯讀，不需要 `/tmp` |
@@ -27,17 +27,19 @@
 |---|---|---|
 | `BOARD_TOKENS` | 是，**Secret** | `nephew-01:<token>`，多塊棋盤用逗號分開。token 至少 24 個字元，太短或沒設會拒絕啟動。產生：`openssl rand -hex 24` |
 | `CARDS` | 選填，**Secret** | 角色卡。產生：`docker run --rm <image> -new-cards nephew-01` |
-| `PORT`、`DATA_DIR`、`ENGINE`、`GOMEMLIMIT` | 否 | 映像檔已經設好，不用改 |
+| `OPPONENT_BEGINNER`、`OPPONENT_EASY`、`OPPONENT_STRONG` | 選填 | 三種對手的強度，1 到 5，預設 3、2、1（`opponents.md`） |
+| `PORT`、`DATA_DIR`、`ENGINE`、`MAIA_DIR`、`GOMEMLIMIT` | 否 | 映像檔已經設好，不用改 |
 
 不要加 `-dev`：那會開放固定 token 和除錯用的端點。
 
 ### 實測（2027-01-01，在開發用容器裡）
 
-條件：`--memory 256m --cpus 1 --read-only`，用程式透過 HTTP 下了 3 盤（簡單 1 盤、厲害 2 盤）。
+條件：`--memory 256m --cpus 1 --read-only`，用程式透過 HTTP 跟 Maia 下棋，每個容器下一盤、最多 30 步。
 
-- 還沒用到引擎時約 4 MiB，第一次輪到電腦之後約 157 MiB，沒有被 OOM kill。
-- 其中 Stockfish 約 151 MiB 是回收不了的記憶體，所以 limit 不要低於 256Mi，原本估的 request 128Mi 也不夠。
-- 電腦回一步最慢約 1 秒（第一步，含啟動引擎），之後約 0.3 秒。
+- 第一次輪到電腦時才啟動 Maia。之後峰值最高 207 MiB，沒有被 OOM kill。
+- 其中約 130 到 185 MiB 回收不了，所以 limit 不要低於 256Mi。
+- 改用 Stockfish 時約 157 MiB。
+- 電腦回一步約 1 到 2 秒，最慢 2.1 秒。大部分是故意停的，Maia 自己只要約 25 ms。
 - 正式的節點上還沒測過。部署後請再看一次實際用量。
 
 ## 建立映像檔
@@ -49,7 +51,7 @@ TAG=$(git rev-parse --short HEAD)
 docker buildx build --platform linux/amd64 -t <registry>/smartchess-backend:$TAG --push backend
 ```
 
-- 映像檔約 180 MB，內含 Stockfish 16.1 官方執行檔（核對 SHA-256）。Stockfish 是 GPLv3，授權條款放在映像檔裡；映像檔如果要公開，要一併提供原始碼的取得方式。
+- 映像檔壓縮後約 170 MB，內含 Maia（maia3-uci 0.1.1，AGPL-3.0，第三方專案）和 Stockfish 16.1 官方執行檔，都核對 SHA-256。**請放在私有 registry**，原因見 `opponents.md`。Stockfish 是 GPLv3，授權條款放在映像檔裡；映像檔如果要公開，要一併提供原始碼的取得方式。
 - 沒有選 17.1 或 18，因為它們要多用約 30 到 130 MB 記憶體，對小朋友的對手沒有差別。
 - 用 commit 當 tag，不要用 `latest`，出問題時才好退版。
 
@@ -109,7 +111,7 @@ spec:
             periodSeconds: 20
             failureThreshold: 3
           resources:
-            requests: {cpu: 100m, memory: 192Mi}
+            requests: {cpu: 100m, memory: 224Mi}
             limits: {cpu: "1", memory: 256Mi}
           securityContext:
             allowPrivilegeEscalation: false
@@ -181,8 +183,8 @@ curl -i -X POST https://chess.fanofcode.online/v1/hello \
 
 然後讓真的棋盤連上去下幾步，並看 log：
 
-- `using Stockfish`：啟動時應該出現。
-- `engine failed, using the fallback`：不應該出現。出現代表 Stockfish 跑不起來，已經換成內建的小引擎。
+- `using Maia`：啟動時應該出現。
+- `engine failed, using the fallback`：不應該出現。出現代表 Maia 跑不起來，已經換成內建的小引擎。
 - `rate limit reached`：正常下棋不應該出現。
 
 從備份還原後，如果某塊棋盤一直收到 500，多半是它的存檔壞了。刪掉 volume 裡的 `<棋盤 id>.json` 就好，只會少掉目前那一盤。

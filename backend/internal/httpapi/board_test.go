@@ -18,6 +18,7 @@ import (
 	"github.com/notnil/chess"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
+	"github.com/ifan0927/smartchess/backend/internal/engine"
 	"github.com/ifan0927/smartchess/backend/internal/game"
 	"github.com/ifan0927/smartchess/backend/internal/protocol"
 	"github.com/ifan0927/smartchess/backend/internal/rules"
@@ -32,9 +33,12 @@ type script struct {
 	busy  int // number of calls that answer "still thinking"
 	hint  string
 	err   error
+
+	strength engine.Strength // of the last call
 }
 
-func (s *script) Move(_ context.Context, _, fen string, _ int) (string, bool, error) {
+func (s *script) Move(_ context.Context, _ string, pos engine.Position, strength engine.Strength) (string, bool, error) {
+	s.strength = strength
 	if s.err != nil {
 		return "", false, s.err
 	}
@@ -47,12 +51,12 @@ func (s *script) Move(_ context.Context, _, fen string, _ int) (string, bool, er
 		s.moves = s.moves[1:]
 		return m, true, nil
 	}
-	p := position(fen)
+	p := position(pos.FEN)
 	ms := p.ValidMoves()
 	return ms[rand.IntN(len(ms))].String(), true, nil
 }
 
-func (s *script) Hint(context.Context, string) (string, error) { return s.hint, nil }
+func (s *script) Hint(context.Context, engine.Position) (string, error) { return s.hint, nil }
 
 func position(fen string) *chess.Position {
 	p := &chess.Position{}
@@ -103,7 +107,7 @@ var schemas = func() map[string]*jsonschema.Schema {
 func newBoard(t *testing.T) *board {
 	b := &board{t: t, ai: &script{}, pieces: startPieces(), boot: "abcd1234", now: time.Unix(1.8e9, 0)}
 	b.srv = &Server{
-		Machine: &game.Machine{Thinker: b.ai, PollMS: 500, Now: func() time.Time { return b.now }},
+		Machine: &game.Machine{Thinker: b.ai, PollMS: 500, Steps: game.Steps{Beginner: 1, Easy: 2, Strong: 3}, Now: func() time.Time { return b.now }},
 		Store:   store.NewMemory(), Auth: DevToken("dev"), Dev: true, Cards: DevCards{},
 	}
 	b.h = b.srv.Handler()

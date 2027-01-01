@@ -23,7 +23,7 @@ export function pickMove(chess, level, rand = Math.random) {
   const moves = chess.moves({ verbose: true });
   if (moves.length === 0) return null;
   const me = chess.turn();
-  if (level <= 0) return moves[Math.floor(rand() * moves.length)];
+  if (level <= 0 || level === 2) return moves[Math.floor(rand() * moves.length)];
 
   let best = [];
   let bestScore = -Infinity;

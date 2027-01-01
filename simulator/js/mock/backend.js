@@ -15,6 +15,7 @@ const C = {
 const SMILE = ['..####..', '.#....#.', '#.#..#.#', '#......#', '#.#..#.#', '#..##..#', '.#....#.', '..####..'];
 
 export const OPPONENTS = {
+  beginner: { mode: 'vs_ai', level: 2 },
   easy: { mode: 'vs_ai', level: 0 },
   strong: { mode: 'vs_ai', level: 1 },
   family: { mode: 'two_player', level: 0 },

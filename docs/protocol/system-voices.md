@@ -19,6 +19,7 @@ Rules:
 | `choose_side` | 白棋在哪一邊？讓白光亮在白棋上，再按白色按鈕。 | All pieces are in place |
 | `game_start` | （叮！）開始囉，白棋先走！ | A new game started and the player moves first. The recording begins with a chime |
 | `game_start_black` | （叮！）開始囉，我先走，照著燈幫我移棋子。 | A new game started and the computer moves first |
+| `opponent_beginner` | 這次跟剛學會下棋的對手下。 | After a character card |
 | `opponent_easy` | 這次跟簡單的對手下。 | After a character card |
 | `opponent_strong` | 這次跟厲害的對手下。 | After a character card |
 | `opponent_family` | 這次跟家人一起下。 | After a character card |
