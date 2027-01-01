@@ -1,5 +1,4 @@
-// Package store persists board states. Firestore will be another implementation of
-// Store; nothing else in the backend knows where the state lives.
+// Package store persists board states. Nothing else in the backend knows where the state lives.
 package store
 
 import (
@@ -59,7 +58,7 @@ func (m *Memory) Save(_ context.Context, board string, s *game.State, rev int64)
 	return err
 }
 
-// File keeps one JSON file per board. It is meant for local use by a single process.
+// File keeps one JSON file per board. Only one process may use the directory.
 type File struct {
 	mu  sync.Mutex
 	dir string

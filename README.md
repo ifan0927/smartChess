@@ -2,10 +2,11 @@
 
 A physical chessboard for a kid to play against an AI, with no screen. The board
 (ESP32-S3) only does I/O: Hall sensors, LEDs, buttons, speaker. Game logic, engines
-and voice live in a Go backend on Cloud Run, with state in Firestore.
+and voice live in a Go backend, planned to run on a k0s cluster behind a Cloudflare Tunnel
+(`docs/deploy-k0s.md`).
 
 ```
-[Board ESP32-S3] --HTTPS POST--> [Go backend @ Cloud Run] --> [Firestore]
+[Board ESP32-S3] --HTTPS POST--> [Cloudflare Tunnel] --> [Go backend @ k0s] --> [JSON files]
 ```
 
 ## Layout

@@ -24,7 +24,8 @@ go run ./cmd/server -dev
 | `-ai-delay 3s` | 讓電腦至少想這麼久，用來試「思考中」的畫面 |
 | `-data` / `DATA_DIR` | 存檔目錄，`memory` = 不存檔 |
 | `-addr` / `PORT` | 監聽位址 |
-| `BOARD_TOKENS` | `棋盤id:token,棋盤id:token`。沒有 `-dev` 時必填 |
+| `-max-searches` | 引擎同時最多算幾步，所有棋盤合計（預設 1） |
+| `BOARD_TOKENS` | `棋盤id:token,棋盤id:token`。沒有 `-dev` 時必填，token 至少 24 個字元 |
 | `CARDS` | 角色卡：`code:棋盤id:對手,…`，對手是 `easy`、`strong`、`family`。見下面 |
 | `CORS_ORIGINS` | 允許的模擬器來源，逗號分隔（`-dev` 時 localhost 都可以） |
 
@@ -44,6 +45,10 @@ go run ./cmd/server -new-cards nephew-01
 - 開網頁（GET）不會改變任何東西，要網頁裡的程式送 POST 才算，所以通訊軟體的預覽不會換到對手。
 - `-dev` 而且沒設 `CARDS` 時，`/c/dev.easy.sim-xxxxxx` 這種網址可以給模擬棋盤用。
 
+## 部署
+
+`Dockerfile` 會做出含 Stockfish 的 `linux/amd64` 映像檔。建置、設定和限制見 [`docs/deploy-k0s.md`](../docs/deploy-k0s.md)。
+
 ## 結構
 
 ```
@@ -52,12 +57,12 @@ internal/protocol   協定的型別與檢查
 internal/rules      棋規（包一層 notnil/chess）：合法棋步、盤面 bitmap、終局判斷
 internal/game       狀態機：擺棋、判斷棋步、同步、幫忙、悔棋、LED。沒有 I/O
 internal/engine     對手：Stockfish（UCI）、內建引擎、背景思考
-internal/store      儲存介面：記憶體、檔案（之後加 Firestore）
-internal/httpapi    /v1 端點、角色卡網頁、驗證、CORS
+internal/store      儲存介面：記憶體、檔案
+internal/httpapi    /v1 端點、角色卡網頁、驗證、rate limit、CORS
 ```
 
 每個請求都是「讀狀態 → 處理 → 存狀態」，記憶體裡只有正在跑的引擎搜尋，instance 被回收也能接續。
-存檔用版本號檢查，兩個 instance 同時寫同一塊棋盤時，後到的會回 503 讓棋盤重送。
+檔案存檔只能給一個 process 用，所以正式環境固定一個副本。
 
 ## 規則重點
 
@@ -71,7 +76,7 @@ internal/httpapi    /v1 端點、角色卡網頁、驗證、CORS
 - **和棋**：逼和、子力不足、同一局面三次、五十步，都自動結束。
 - **升變**一律升后。
 
-內建引擎的「厲害」常常走一樣的開局，正式部署的映像檔要裝 Stockfish；本機用 `brew install stockfish`。
+內建引擎的「厲害」常常走一樣的開局，正式部署的映像檔已包含 Stockfish；本機用 `brew install stockfish`。
 
 | 難度 | Stockfish | 內建引擎 |
 |---|---|---|
@@ -91,4 +96,4 @@ go test ./...
 
 ## 還沒做
 
-AI 語音（`/v1/voice` 一律回 404）、Firestore、Cloud Run 部署、Maia、接 Lichess。
+AI 語音（`/v1/voice` 一律回 404）、實際部署、Maia、接 Lichess。

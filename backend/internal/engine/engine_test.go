@@ -119,3 +119,45 @@ func TestThinkerPollsUntilReady(t *testing.T) {
 	}
 	t.Fatal("never ready")
 }
+
+// gate blocks every search until it is opened.
+type gate struct{ started, open chan struct{} }
+
+func (g gate) NextMove(context.Context, string) (string, error) {
+	g.started <- struct{}{}
+	<-g.open
+	return "e2e4", nil
+}
+
+func TestThinkerLimitsSearches(t *testing.T) {
+	g := gate{started: make(chan struct{}, 10), open: make(chan struct{})}
+	th := &Thinker{Wait: 10 * time.Millisecond, Max: 2}
+	th.Set.Levels[Easy] = g
+	ask := func(key string) bool {
+		t.Helper()
+		_, ready, err := th.Move(context.Background(), key, "", Easy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ready
+	}
+	for range 3 { // polling joins the running searches
+		for _, k := range []string{"a", "b", "c", "d"} {
+			if ask(k) {
+				t.Fatal(k, "ready too early")
+			}
+		}
+	}
+	if n := len(g.started); n != 2 {
+		t.Fatalf("%d searches at the same time, want 2", n)
+	}
+	close(g.open)
+	deadline := time.Now().Add(5 * time.Second)
+	for _, k := range []string{"c", "a", "d", "b"} {
+		for !ask(k) {
+			if time.Now().After(deadline) {
+				t.Fatal(k, "never ready")
+			}
+		}
+	}
+}

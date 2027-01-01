@@ -2,7 +2,17 @@
 
 ## Settled
 - Board MCU: ESP32-S3 N16R8 (ESP32-C3 for experiments). No Raspberry Pi.
-- Backend: Go on Cloud Run `asia-east1`, Firestore for state.
+- Backend: Go. Hosting was Cloud Run `asia-east1` + Firestore, being replaced, see the next point.
+- Hosting (2027-01-01, **pending I-Fan's review**): I-Fan's own k0s cluster behind a new Cloudflare
+  Tunnel at `chess.fanofcode.online`, state in JSON files on a volume. Not deployed yet; a trial is planned for
+  mid-January. How: `deploy-k0s.md`.
+  - Why: no cold start, and the file store is enough, so no Firestore code. Accepted: one node, so
+    maintenance interrupts the service (the board retries), and a restore can lose a day of states.
+  - Always one replica (`Recreate`): the file store and the rate limits live in one process.
+  - Rate limits count per board, per card and for everybody else together, never per IP, because a
+    tunnel hides the addresses. A limited board gets a 503, which it already retries (protocol §7).
+  - One engine search at a time over all boards. Stockfish 16.1, because newer versions need more memory.
+  - Easy to go back: the image runs anywhere, storage is still behind an interface.
 - v1 move confirmation: physical confirm button (two buttons since 2026-12-31, see below).
 - Board <-> backend protocol v1 (2026-12-13), see `protocol/README.md`:
   single `POST /v1/report` for every change + `POST /v1/hello` + `GET /v1/voice/{id}`;
@@ -55,12 +65,12 @@
   2. If it still feels slow: the response at the start of a turn also carries the legal squares of
      every piece (`"legal":{"e2":["e3","e4"]}`, below 1 KB in normal positions), and the firmware lights them
      without asking. The backend's next response stays the authority.
-  3. On Cloud Run: one warm instance (`min-instances`) while the board is in use, if cold starts hurt;
-     check the price first.
 - [ ] Firmware: dim the LEDs when nobody plays (proposed: dim after 5 min, off after 30 min, back at
   the first touch, the game stays). Do it when the main firmware drives the strip LEDs.
 - [ ] Offline engine + rules library on the ESP32
-- [ ] Deploy tooling (Cloud Run, Firestore store), Maia
+- [ ] Confirm the move to k0s, then deploy and measure memory and the round trip from a real board. Maia.
+- [ ] Firmware checks no certificate dates (ESP-IDF default), so it needs no clock. Turning that on needs
+  SNTP first (`deploy-k0s.md`).
 - [ ] Magnet, panel thickness, DRV5033 AJ vs FA (after testing the first sensor strip)
 - [ ] Sensor strip v0.2 (`hardware/sensor-strip/`), pending review:
   one MCP23017 per 8-cell strip (addresses 0x20-0x27, GPA7/GPB7 unused because they are output only),
