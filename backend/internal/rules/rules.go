@@ -99,6 +99,15 @@ func (l *Line) Replaced(n, m int) protocol.Occ {
 // Len is the number of moves played.
 func (l *Line) Len() int { return len(l.moves) }
 
+// UCIMoves lists the moves played so far.
+func (l *Line) UCIMoves() []string {
+	out := make([]string, len(l.moves))
+	for i, m := range l.moves {
+		out[i] = m.UCI
+	}
+	return out
+}
+
 // FEN of the current position.
 func (l *Line) FEN() string { return l.pos().String() }
 

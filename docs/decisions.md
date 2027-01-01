@@ -27,7 +27,10 @@
   framework; `notnil/chess` for the rules; storage behind an interface (local JSON files now,
   Firestore later). The state is loaded and saved on every request.
 - Draws by threefold repetition and the fifty-move rule end the game automatically.
-- Opponent: Stockfish when installed, otherwise a small built-in engine (also the fallback). The deployed
+- Opponents (2027-01-01, **pending I-Fan's review**): Maia-3 instead of Stockfish, because it plays and errs
+  like a person and varies. Three computer characters (`beginner`, `easy`, `strong`) with five steps each on one shared
+  ladder; a game keeps the strength it started with. Measurements, source and license: `opponents.md`.
+- Opponent before that, still the alternative: Stockfish when installed, otherwise a small built-in engine (also the fallback). The deployed
   backend must include Stockfish: the built-in "strong" level repeats its openings.
 - No knob (accepted 2026-12-26). Volume and brightness use defaults until the parents' web page.
 - Simpler play flow for a child (I-Fan, 2026-12-31), replaces the menus of 2026-12-26:
@@ -68,7 +71,8 @@
 - [ ] Firmware: dim the LEDs when nobody plays (proposed: dim after 5 min, off after 30 min, back at
   the first touch, the game stays). Do it when the main firmware drives the strip LEDs.
 - [ ] Offline engine + rules library on the ESP32
-- [ ] Confirm the move to k0s, then deploy and measure memory and the round trip from a real board. Maia.
+- [ ] Confirm the move to k0s, then deploy and measure memory and the round trip from a real board.
+- [ ] Opponents: compare the Maia model with the official file, tune the steps with the nephew.
 - [ ] Firmware checks no certificate dates (ESP-IDF default), so it needs no clock. Turning that on needs
   SNTP first (`deploy-k0s.md`).
 - [ ] Magnet, panel thickness, DRV5033 AJ vs FA (after testing the first sensor strip)

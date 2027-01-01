@@ -3,54 +3,103 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"math/rand/v2"
+	"strconv"
 	"sync"
 	"time"
 )
 
-// Opponent produces the next move for the side not controlled by the board.
-type Opponent interface {
-	// NextMove returns a UCI move string (e.g. "e2e4") for the given FEN.
-	NextMove(ctx context.Context, fen string) (string, error)
+// Position is what an engine gets to see.
+type Position struct {
+	FEN string
+	// Moves lead from the start position to FEN, in UCI notation. Engines use them to see
+	// repetitions and what the other side is up to. Nil if they are not known.
+	Moves []string
 }
 
-// Levels are the strengths of the computer opponents.
+// Strength is how well the opponent plays, on one ladder for all engines: MinStrength hardly
+// knows what to do, MaxStrength beats most adults. A game keeps the strength it started with.
+type Strength int
+
+// Limits of the ladder. Best is above it, for hints.
 const (
-	Easy = iota
-	Strong
-	NumLevels
+	MinStrength Strength = 1
+	MaxStrength Strength = 13
+	Best        Strength = MaxStrength + 1
 )
 
-// Set is one opponent per strength plus the engine behind "help me think".
-type Set struct {
-	Levels [NumLevels]Opponent
-	Hint   Opponent
+// Steps is how many settings each computer character has, from 1.
+const Steps = 5
+
+// Tier is a computer character, as a section of the ladder: the top step of one is the
+// bottom step of the next.
+type Tier int
+
+// The characters.
+const (
+	Beginner Tier = iota // knows the rules
+	Easy
+	Strong
+	NumTiers
+)
+
+// At returns the strength of a character at one of its steps.
+func (t Tier) At(step int) Strength {
+	return Strength(int(t)*(Steps-1) + min(max(step, 1), Steps))
 }
+
+// ParseStep reads a step from a setting. An empty one means def.
+func ParseStep(v string, def int) (int, error) {
+	if v == "" {
+		return def, nil
+	}
+	if n, err := strconv.Atoi(v); err == nil && n >= 1 && n <= Steps {
+		return n, nil
+	}
+	return 0, fmt.Errorf("%q is not a step from 1 to %d", v, Steps)
+}
+
+// step returns the entry for s of a ladder that starts with MinStrength.
+func step[T any](ladder []T, s Strength) T {
+	return ladder[min(max(int(s-MinStrength), 0), len(ladder)-1)]
+}
+
+// Opponent produces the next move for the side not controlled by the board.
+type Opponent interface {
+	// NextMove returns a UCI move string (e.g. "e2e4").
+	NextMove(ctx context.Context, p Position, s Strength) (string, error)
+}
+
+// Set is the engine that plays and the one behind "help me think".
+type Set struct{ Play, Hint Opponent }
 
 // WithFallback asks Fallback when Primary fails, so an engine crash never stops a game.
 type WithFallback struct{ Primary, Fallback Opponent }
 
 // NextMove implements Opponent.
-func (o WithFallback) NextMove(ctx context.Context, fen string) (string, error) {
-	mv, err := o.Primary.NextMove(ctx, fen)
+func (o WithFallback) NextMove(ctx context.Context, p Position, s Strength) (string, error) {
+	mv, err := o.Primary.NextMove(ctx, p, s)
 	if err == nil {
 		return mv, nil
 	}
-	slog.Error("engine failed, using the fallback", "err", err, "fen", fen)
-	return o.Fallback.NextMove(ctx, fen)
+	slog.Error("engine failed, using the fallback", "err", err, "fen", p.FEN)
+	return o.Fallback.NextMove(ctx, p, s)
 }
 
-// Delayed adds a minimum thinking time, to try the "opponent_thinking" screens.
+// Delayed makes the opponent take its time, between Min and Max: an answer within
+// milliseconds does not feel like a person, and neither does the same pause every time.
 type Delayed struct {
 	Opponent
-	Min time.Duration
+	Min, Max time.Duration
 }
 
 // NextMove implements Opponent.
-func (o Delayed) NextMove(ctx context.Context, fen string) (string, error) {
-	t := time.NewTimer(o.Min)
+func (o Delayed) NextMove(ctx context.Context, p Position, s Strength) (string, error) {
+	t := time.NewTimer(o.Min + rand.N(max(o.Max-o.Min, 0)+1))
 	defer t.Stop()
-	mv, err := o.Opponent.NextMove(ctx, fen)
+	mv, err := o.Opponent.NextMove(ctx, p, s)
 	select {
 	case <-t.C:
 	case <-ctx.Done():
@@ -102,12 +151,12 @@ func (t *Thinker) release() { <-t.slots }
 // key identifies the turn; asking again with the same key joins the running search.
 // When all search slots are taken it also returns ready=false: the board polls again, so
 // nothing queues up here.
-func (t *Thinker) Move(ctx context.Context, key, fen string, level int) (move string, ready bool, err error) {
+func (t *Thinker) Move(ctx context.Context, key string, p Position, s Strength) (move string, ready bool, err error) {
 	wait, cancel := context.WithTimeout(ctx, t.Wait)
 	defer cancel()
 	j := t.running(key)
 	if j == nil && t.acquire(wait) == nil {
-		j = t.start(key, fen, t.Set.Levels[min(max(level, 0), NumLevels-1)])
+		j = t.start(key, p, s)
 	}
 	if j == nil {
 		return "", false, ctx.Err()
@@ -124,14 +173,14 @@ func (t *Thinker) Move(ctx context.Context, key, fen string, level int) (move st
 }
 
 // Hint returns a suggestion for the side to move.
-func (t *Thinker) Hint(ctx context.Context, fen string) (string, error) {
+func (t *Thinker) Hint(ctx context.Context, p Position) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := t.acquire(ctx); err != nil {
 		return "", err
 	}
 	defer t.release()
-	return t.Set.Hint.NextMove(ctx, fen)
+	return t.Set.Hint.NextMove(ctx, p, Best)
 }
 
 func (t *Thinker) running(key string) *job {
@@ -141,7 +190,7 @@ func (t *Thinker) running(key string) *job {
 }
 
 // start runs a search in the slot that the caller has acquired.
-func (t *Thinker) start(key, fen string, o Opponent) *job {
+func (t *Thinker) start(key string, p Position, s Strength) *job {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if j, ok := t.jobs[key]; ok { // somebody else was faster
@@ -163,7 +212,7 @@ func (t *Thinker) start(key, fen string, o Opponent) *job {
 		defer cancel()
 		defer t.release()
 		defer close(j.done)
-		j.move, j.err = o.NextMove(ctx, fen)
+		j.move, j.err = t.Set.Play.NextMove(ctx, p, s)
 	}()
 	return j
 }

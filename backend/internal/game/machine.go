@@ -7,6 +7,7 @@ import (
 	"math/bits"
 	"time"
 
+	"github.com/ifan0927/smartchess/backend/internal/engine"
 	"github.com/ifan0927/smartchess/backend/internal/protocol"
 	"github.com/ifan0927/smartchess/backend/internal/rules"
 )
@@ -14,8 +15,8 @@ import (
 // Thinker supplies the opponent's moves and hints.
 type Thinker interface {
 	// Move returns ready=false while the search for the turn identified by key runs.
-	Move(ctx context.Context, key, fen string, level int) (move string, ready bool, err error)
-	Hint(ctx context.Context, fen string) (string, error)
+	Move(ctx context.Context, key string, p engine.Position, s engine.Strength) (move string, ready bool, err error)
+	Hint(ctx context.Context, p engine.Position) (string, error)
 }
 
 // Machine handles requests against a State.
@@ -26,6 +27,8 @@ type Machine struct {
 	// do less, not more.
 	Help bool
 	Now  func() time.Time
+	// Steps are how well the characters play in new games.
+	Steps Steps
 }
 
 const (
@@ -345,6 +348,9 @@ func (t *turn) meetOpponent() bool {
 	o := opponents[t.Opponent]
 	// The first move of the computer before is on show, but nobody made it.
 	again := len(t.Game.Moves) > 0 && (t.Game.Mode != o.mode || t.Game.Level != o.level)
+	if len(t.Game.Moves) == 0 || again {
+		t.Game.Strength = t.m.Steps.strength(o.level)
+	}
 	t.Game.Mode, t.Game.Level = o.mode, o.level
 	t.Game.Side = t.side()
 	if again {
@@ -453,6 +459,10 @@ func (t *turn) target() protocol.Occ {
 	return t.Base
 }
 
+func (t *turn) position() engine.Position {
+	return engine.Position{FEN: t.line.FEN(), Moves: t.line.UCIMoves()}
+}
+
 func (t *turn) opponentToMove() bool {
 	return t.Game.Mode == ModeVsAI && t.line.Turn() != t.Game.Side
 }
@@ -513,8 +523,12 @@ func (t *turn) advance() error {
 		return nil
 	}
 
-	key := fmt.Sprintf("%s/%d", t.Game.ID, len(t.Game.Moves))
-	uci, ready, err := t.m.Thinker.Move(t.ctx, key+"/"+t.line.FEN(), t.line.FEN(), t.Game.Level)
+	strength := t.Game.Strength
+	if strength == 0 { // a game saved by an older version
+		strength = t.m.Steps.strength(t.Game.Level)
+	}
+	key := fmt.Sprintf("%s/%d/%d/%s", t.Game.ID, len(t.Game.Moves), strength, t.line.FEN())
+	uci, ready, err := t.m.Thinker.Move(t.ctx, key, t.position(), strength)
 	if err != nil {
 		return fmt.Errorf("opponent move: %w", err)
 	}
@@ -797,7 +811,7 @@ func (t *turn) help() error {
 		t.Hint.ShowTo = true
 		return nil
 	}
-	uci, err := t.m.Thinker.Hint(t.ctx, t.line.FEN())
+	uci, err := t.m.Thinker.Hint(t.ctx, t.position())
 	if err != nil {
 		return fmt.Errorf("hint: %w", err)
 	}

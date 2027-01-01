@@ -15,18 +15,34 @@ go run ./cmd/server -dev
 `-dev` 會一起提供模擬棋盤，並接受 `sim-` 開頭的棋盤用 token `dev` 連線；預設只聽 localhost。
 棋盤狀態存在 `backend/.data/`，重開後端也能接續；重開「棋盤」則一律是新的一盤。
 
-想要比較強的對手就裝 Stockfish（`brew install stockfish`），後端啟動時會自動找到；沒有的話用內建的小引擎。
+### 對手用 Maia
+
+正式的對手是 [Maia](../docs/opponents.md)，會像真人一樣犯錯。本機要另外下載（約 100 MB，不要 commit）。Apple 晶片的 Mac，macOS 14 以上：
+
+```bash
+mkdir -p ~/maia && cd ~/maia
+curl -LO https://github.com/ekedal/maia3-uci/releases/download/v0.1.1/maia3-uci-0.1.1-macos-aarch64.zip
+echo "463afd3c9d940d6278cd5d5b655ee8b7488b51c26c0280bd73351f687200f58d  maia3-uci-0.1.1-macos-aarch64.zip" | shasum -a 256 -c -
+unzip maia3-uci-0.1.1-macos-aarch64.zip
+
+# 回到 repo 的 backend 目錄
+OPPONENT_BEGINNER=3 go run ./cmd/server -dev -maia ~/maia
+```
+
+log 出現 `using Maia` 就對了。沒有指定 Maia 時用 Stockfish（`brew install stockfish` 後會自動找到），再沒有就用內建的小引擎。
 
 | 參數 / 環境變數 | 說明 |
 |---|---|
 | `-engine` / `ENGINE` | `auto`（預設）、`builtin`，或 Stockfish 的路徑 |
+| `-maia` / `MAIA_DIR` | 解壓縮後的 maia3-uci 目錄。有設就由 Maia 下棋 |
+| `OPPONENT_BEGINNER`、`OPPONENT_EASY`、`OPPONENT_STRONG` | 三種對手的強度，1 到 5，預設 3、2、1。下一盤開始生效，對照見 [`opponents.md`](../docs/opponents.md) |
 | `-hints` / `HINTS=1` | 沒動棋子時按一下會提示該走哪一步（預設關閉） |
-| `-ai-delay 3s` | 讓電腦至少想這麼久，用來試「思考中」的畫面 |
+| `-ai-delay 3s` | 讓電腦每步固定想這麼久（平常是隨機 0.5 到 2.2 秒），用來試「思考中」的畫面 |
 | `-data` / `DATA_DIR` | 存檔目錄，`memory` = 不存檔 |
 | `-addr` / `PORT` | 監聽位址 |
 | `-max-searches` | 引擎同時最多算幾步，所有棋盤合計（預設 1） |
 | `BOARD_TOKENS` | `棋盤id:token,棋盤id:token`。沒有 `-dev` 時必填，token 至少 24 個字元 |
-| `CARDS` | 角色卡：`code:棋盤id:對手,…`，對手是 `easy`、`strong`、`family`。見下面 |
+| `CARDS` | 角色卡：`code:棋盤id:對手,…`，對手是 `beginner`、`easy`、`strong`、`family`。見下面 |
 | `CORS_ORIGINS` | 允許的模擬器來源，逗號分隔（`-dev` 時 localhost 都可以） |
 
 ## 角色卡
@@ -35,7 +51,7 @@ go run ./cmd/server -dev
 
 ```bash
 go run ./cmd/server -new-cards nephew-01
-# 印出 CARDS 的內容，三張卡各一個隨機 code。放進環境變數（這是秘密，不要 commit），
+# 印出 CARDS 的內容，四張卡各一個隨機 code。放進環境變數（這是秘密，不要 commit），
 # 再把 https://<後端>/c/<code> 寫進卡片。
 ```
 
@@ -47,7 +63,7 @@ go run ./cmd/server -new-cards nephew-01
 
 ## 部署
 
-`Dockerfile` 會做出含 Stockfish 的 `linux/amd64` 映像檔。建置、設定和限制見 [`docs/deploy-k0s.md`](../docs/deploy-k0s.md)。
+`Dockerfile` 會做出含 Maia 和 Stockfish 的 `linux/amd64` 映像檔。建置、設定和限制見 [`docs/deploy-k0s.md`](../docs/deploy-k0s.md)。
 
 ## 結構
 
@@ -56,7 +72,7 @@ cmd/server          啟動、設定、-dev 時提供模擬器檔案
 internal/protocol   協定的型別與檢查
 internal/rules      棋規（包一層 notnil/chess）：合法棋步、盤面 bitmap、終局判斷
 internal/game       狀態機：擺棋、判斷棋步、同步、幫忙、悔棋、LED。沒有 I/O
-internal/engine     對手：Stockfish（UCI）、內建引擎、背景思考
+internal/engine     對手：Maia 和 Stockfish（UCI）、內建引擎、背景思考
 internal/store      儲存介面：記憶體、檔案
 internal/httpapi    /v1 端點、角色卡網頁、驗證、rate limit、CORS
 ```
@@ -76,19 +92,13 @@ internal/httpapi    /v1 端點、角色卡網頁、驗證、rate limit、CORS
 - **和棋**：逼和、子力不足、同一局面三次、五十步，都自動結束。
 - **升變**一律升后。
 
-內建引擎的「厲害」常常走一樣的開局，正式部署的映像檔已包含 Stockfish；本機用 `brew install stockfish`。
-
-| 難度 | Stockfish | 內建引擎 |
-|---|---|---|
-| 簡單 | Skill 0、深度 1 | 深度 1，評分加很大的亂數 |
-| 厲害 | Skill 12、300 ms | 深度 4（最多 2 秒） |
-
-強度是先猜的，等實際下過再調（`internal/engine/stockfish.go`、`builtin.go`）。
+對手的強度和實測見 [`docs/opponents.md`](../docs/opponents.md)。內建引擎只給開發和緊急時用，強的那幾級常常走一樣的開局。
 
 ## 測試
 
 ```bash
 go test ./...
+MAIA_DIR=~/maia go test ./internal/engine   # 連 Maia 一起測
 ```
 
 `internal/httpapi` 的測試用一塊「有真棋子」的模擬棋盤走 HTTP，每筆訊息都用協定的 JSON Schema 驗證，
@@ -96,4 +106,4 @@ go test ./...
 
 ## 還沒做
 
-AI 語音（`/v1/voice` 一律回 404）、實際部署、Maia、接 Lichess。
+AI 語音（`/v1/voice` 一律回 404）、實際部署、接 Lichess。

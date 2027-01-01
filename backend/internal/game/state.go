@@ -38,18 +38,41 @@ const (
 
 // Opponents, one per character card.
 const (
-	OpponentEasy   = "easy"
-	OpponentStrong = "strong"
-	OpponentFamily = "family" // two people at the board
+	OpponentBeginner = "beginner" // knows the rules, not much more
+	OpponentEasy     = "easy"
+	OpponentStrong   = "strong"
+	OpponentFamily   = "family" // two people at the board
 )
+
+// Levels are the computer characters in the protocol and in saved games, so the numbers
+// stay as they are. How strong they play is Game.Strength.
+const (
+	LevelEasy     = 0
+	LevelStrong   = 1
+	LevelBeginner = 2
+)
+
+var tiers = [...]engine.Tier{LevelEasy: engine.Easy, LevelStrong: engine.Strong, LevelBeginner: engine.Beginner}
+
+// Steps are the settings of the computer characters, 1 to engine.Steps.
+type Steps struct{ Beginner, Easy, Strong int }
+
+// DefaultSteps are a guess, to be tuned with the real player.
+var DefaultSteps = Steps{Beginner: 3, Easy: 2, Strong: 1}
+
+func (s Steps) strength(level int) engine.Strength {
+	step := [...]int{LevelEasy: s.Easy, LevelStrong: s.Strong, LevelBeginner: s.Beginner}[level]
+	return tiers[level].At(step)
+}
 
 var opponents = map[string]struct {
 	mode  string
 	level int
 }{
-	OpponentEasy:   {ModeVsAI, engine.Easy},
-	OpponentStrong: {ModeVsAI, engine.Strong},
-	OpponentFamily: {ModeTwoPlayer, 0},
+	OpponentBeginner: {ModeVsAI, LevelBeginner},
+	OpponentEasy:     {ModeVsAI, LevelEasy},
+	OpponentStrong:   {ModeVsAI, LevelStrong},
+	OpponentFamily:   {ModeTwoPlayer, 0},
 }
 
 // ValidOpponent reports whether name is one of the opponents.
@@ -122,14 +145,16 @@ type Session struct {
 
 // Game is one game. The position is always replayed from Moves.
 type Game struct {
-	ID     string   `json:"id"`
-	Mode   string   `json:"mode"`
-	Level  int      `json:"level"`
-	Side   string   `json:"side"`
-	Moves  []string `json:"moves"` // UCI
-	Result string   `json:"result,omitempty"`
-	Reason string   `json:"reason,omitempty"` // a rules.End value
-	Loser  string   `json:"loser,omitempty"`
+	ID    string `json:"id"`
+	Mode  string `json:"mode"`
+	Level int    `json:"level"`
+	// Strength stays the same for the whole game, whatever happens to the settings.
+	Strength engine.Strength `json:"strength,omitempty"`
+	Side     string          `json:"side"`
+	Moves    []string        `json:"moves"` // UCI
+	Result   string          `json:"result,omitempty"`
+	Reason   string          `json:"reason,omitempty"` // a rules.End value
+	Loser    string          `json:"loser,omitempty"`
 }
 
 // Hint is a suggested move. The first press shows which piece, the second one also where.

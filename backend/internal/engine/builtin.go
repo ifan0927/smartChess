@@ -12,11 +12,23 @@ import (
 
 // Builtin is a small alpha-beta engine without dependencies. It keeps the backend
 // playable without Stockfish and takes over when Stockfish fails.
-type Builtin struct {
-	Depth int           // full-width plies
-	Noise float64       // standard deviation of the score noise in centipawns: more = weaker
-	Limit time.Duration // soft time limit; the best move of the last finished depth is used
+type Builtin struct{}
+
+type builtinStep struct {
+	depth int     // full-width plies
+	noise float64 // standard deviation of the score noise in centipawns: more = weaker
 }
+
+// builtinLadder is not calibrated: this engine is only for development and emergencies.
+var builtinLadder = []builtinStep{
+	{1, 400}, {1, 300}, {1, 220}, {1, 170}, {1, 120}, // beginner
+	{1, 80}, {2, 80}, {2, 60}, {2, 40}, // easy
+	{3, 30}, {3, 15}, {4, 10}, {4, 5}, // strong
+	{4, 0},
+}
+
+// builtinLimit is a soft time limit; the best move of the last finished depth is used.
+const builtinLimit = 2 * time.Second
 
 const (
 	mateScore = 100000
@@ -26,26 +38,27 @@ const (
 var errNoMoves = errors.New("engine: no legal moves")
 
 // NextMove implements Opponent.
-func (b Builtin) NextMove(ctx context.Context, fen string) (string, error) {
+func (Builtin) NextMove(ctx context.Context, pos Position, strength Strength) (string, error) {
 	p := &chess.Position{}
-	if err := p.UnmarshalText([]byte(fen)); err != nil {
+	if err := p.UnmarshalText([]byte(pos.FEN)); err != nil {
 		return "", err
 	}
 	moves := p.ValidMoves()
 	if len(moves) == 0 {
 		return "", errNoMoves
 	}
-	ctx, cancel := context.WithTimeout(ctx, b.Limit)
+	ctx, cancel := context.WithTimeout(ctx, builtinLimit)
 	defer cancel()
 
 	rand.Shuffle(len(moves), func(i, j int) { moves[i], moves[j] = moves[j], moves[i] })
+	lvl := step(builtinLadder, strength)
 	noise := make(map[*chess.Move]int, len(moves))
 	for _, m := range moves {
-		noise[m] = int(rand.NormFloat64() * b.Noise)
+		noise[m] = int(rand.NormFloat64() * lvl.noise)
 	}
 	best := moves[0]
 	s := &search{ctx: ctx}
-	for depth := 1; depth <= b.Depth; depth++ {
+	for depth := 1; depth <= lvl.depth; depth++ {
 		scores := make(map[*chess.Move]int, len(moves))
 		bestScore := -infinity
 		var bestHere *chess.Move
@@ -212,13 +225,5 @@ func abs(x int) int {
 	return x
 }
 
-// BuiltinSet returns the built-in opponents for every level.
-func BuiltinSet() Set {
-	return Set{
-		Levels: [NumLevels]Opponent{
-			Easy:   Builtin{Depth: 1, Noise: 120, Limit: 2 * time.Second},
-			Strong: Builtin{Depth: 4, Noise: 5, Limit: 2 * time.Second},
-		},
-		Hint: Builtin{Depth: 4, Limit: 2 * time.Second},
-	}
-}
+// BuiltinSet returns the opponents that need no other program.
+func BuiltinSet() Set { return Set{Play: Builtin{}, Hint: Builtin{}} }
