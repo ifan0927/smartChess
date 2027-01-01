@@ -106,4 +106,4 @@ MAIA_DIR=~/maia go test ./internal/engine   # 連 Maia 一起測
 
 ## 還沒做
 
-AI 語音（`/v1/voice` 一律回 404）、實際部署、接 Lichess。
+實際部署、接 Lichess。

@@ -162,9 +162,8 @@ def test(board, proxy):
     board.send("restart")
     board.wait("network up")
     board.wait("state=setup")
-    board.wait("voice=hello")
     hello = json.loads(proxy.requests[0][1])
-    assert hello["reason"] == "boot" and hello["fw"] == "0.2.0" and hello["occ"] == "0x" + "0" * 16, hello
+    assert hello["reason"] == "boot" and hello["fw"] == "0.3.0" and hello["occ"] == "0x" + "0" * 16, hello
 
     step("set up, choose the side with the black button, start, first move")
     board.send("setup")
@@ -179,6 +178,7 @@ def test(board, proxy):
     assert "a1" in board.leds, board.leds
     board.send("press")
     board.wait("state=await_player.*anim=start")
+    board.wait("sound=game_start_easy")
     assert board.leds["e2"] == "#FFBE00+", board.leds
     board.send("lift e2")
     board.wait("local=e2#664C00")  # before the backend has answered
@@ -229,11 +229,12 @@ def test(board, proxy):
     board.send("move h2 h3")
     board.wait("connection=connecting")
     started = time.time()
-    board.wait("voice=offline_mode", 50)
+    board.wait("sound=offline_mode", 50)
     assert time.time() - started > 25
     board.wait("connection=offline")
     proxy.down = False
-    board.wait("connection=online", 25)
+    board.wait("sound=online", 25)
+    board.wait("connection=online")
     time.sleep(1)
     board.drain()
     last = proxy.reports()[-1]

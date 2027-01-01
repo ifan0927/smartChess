@@ -5,7 +5,7 @@
 import { Chess } from '../../vendor/chess.js';
 import {
   SQUARES, START_OCC, occFromChess, occFromHex, occFromSquares, occHas, occToHex, occToSquares,
-  squarePath, turnSq,
+  popcount, squarePath, turnSq,
 } from '../occ.js';
 import { pickMove } from './engine.js';
 
@@ -21,22 +21,13 @@ export const OPPONENTS = {
   family: { mode: 'two_player', level: 0 },
 };
 
-const AI_LINES = {
-  capture: ['嘿嘿，這顆棋子我收下了！', '吃掉囉！你要小心一點喔。'],
-  check: ['將軍！看你怎麼逃～', '你的國王有危險囉！'],
-  normal: ['好好想一想。', '這步棋我想了很久喔。', '嗯……這樣走應該不錯。'],
-};
-
 export const DEFAULT_CONFIG = {
   aiThinkMs: 300, // >= thinkThresholdMs -> opponent_thinking + poll_ms
   thinkThresholdMs: 1000,
   pollMs: 500,
-  startMs: 1500, // the start animation, before the computer's first move
+  startMs: 2500, // the start sound and animation, before the computer's first move
   help: false, // a press without a move shows a suggestion
   waitPollMs: 2000, // before the first move: a card may choose another opponent
-  aiVoiceMs: 2500, // time until an AI voice line is "generated"
-  aiVoiceChance: 0.5, // chance of an AI line on a quiet move (captures/checks always talk)
-  aiVoiceFail: false, // /voice returns 204
 };
 
 function freshDb() {
@@ -55,9 +46,7 @@ function freshDb() {
     stray: false,
     illegal: null, // LEDs after a rejected move
     hint: null, // {from, to, showTo}
-    session: null, // {bootId, lastSeq, lastResp}
-    voices: {}, // id -> {text, readyAt}
-    voiceCounter: 0,
+    session: null, // {bootId, lastSeq, lastResp, lastOcc}
   };
 }
 
@@ -81,7 +70,7 @@ export class MockBackend {
   hello(body) {
     if (body.proto !== 1) return err(426, 'proto_unsupported', `proto ${body.proto} not supported`);
     const resync = body.reason === 'resync' && this.db.session;
-    this.db.session = { bootId: body.boot_id, lastSeq: 0, lastResp: null };
+    this.db.session = { bootId: body.boot_id, lastSeq: 0, lastResp: null, lastOcc: resync ? this.db.session.lastOcc : body.occ };
     const resp = this.#handle(occFromHex(body.occ), [], null, !resync);
     resp.settings = { ...this.db.settings };
     return ok(resp);
@@ -105,15 +94,6 @@ export class MockBackend {
     return this.#waiting() ? 'now' : 'next_game';
   }
 
-  /** Mock of GET /v1/voice/{id}: returns text instead of WAV, plus how long to hold the request. */
-  voice(id) {
-    const v = this.db.voices[id];
-    if (!v) return { status: 404 };
-    const waitMs = Math.max(0, v.readyAt - this.now());
-    if (this.config.aiVoiceFail || waitMs > 10000) return { status: 204, waitMs: Math.min(waitMs, 10000) };
-    return { status: 200, text: v.text, waitMs };
-  }
-
   /** Same shape as GET /v1/debug/game of the Go backend. */
   debugGame() {
     if (!this.db.game) return { game: null };
@@ -128,9 +108,8 @@ export class MockBackend {
     this.occ = this.#turned(occ);
     this.events = d.flip ? events.map((e) => ({ ...e, sq: turnSq(e.sq) })) : events;
     this.pressed = input?.src === 'clock'; this.chose = input?.src === 'choose';
-    this.out = { commit: false, voice: [], anim: undefined, trail: undefined, poll: undefined };
+    this.out = { commit: false, sounds: [], anim: undefined, trail: undefined, poll: undefined };
     if (boot) {
-      this.#say('hello');
       this.#newGame();
     } else {
       if (this.#waiting() && this.#meetOpponent()) { /* started again */ } else if (d.phase === 'play') {
@@ -152,13 +131,20 @@ export class MockBackend {
         else if (this.pressed) this.#startPlay();
       } else {
         this.out.commit = true;
-        if (this.occ === START_OCC) { this.#askSide(); this.out.anim = 'ready'; } else if (this.pressed) this.#say('setup_start');
+        if (this.occ === START_OCC) { this.#askSide(); this.out.anim = 'ready'; } else this.#setupNote();
       }
     }
+    d.session.lastOcc = occToHex(occ);
     return this.#response();
   }
 
-  #say(...keys) { this.out.voice.push(...keys.map((k) => ({ sys: k }))); }
+  #sound(...keys) { this.out.sounds.push(...keys.map((k) => ({ sys: k }))); }
+  /** The version of a sound that belongs to the opponent of this game. */
+  #soundWho(key) {
+    const g = this.db.game;
+    const who = Object.keys(OPPONENTS).find((k) => OPPONENTS[k].mode === g.mode && OPPONENTS[k].level === g.level);
+    this.#sound(`${key}_${who}`);
+  }
   #turned(occ) { return this.db.flip ? occFromSquares(occToSquares(occ).map(turnSq)) : occ; }
   #setFlip(flip) {
     const board = this.#turned(this.occ);
@@ -189,14 +175,21 @@ export class MockBackend {
     this.#setFlip(false);
     this.#settled();
     this.#meetOpponent();
-    if (this.occ === START_OCC) { this.#askSide(); this.out.anim = 'ready'; } else this.#say('setup_start');
+    if (this.occ === START_OCC) { this.#askSide(); this.out.anim = 'ready'; }
+  }
+
+  /** A missing piece was put on its square: a higher note for every piece of a row. */
+  #setupNote() {
+    const have = (occ) => popcount(occ & START_OCC);
+    const n = have(this.occ);
+    if (n > have(this.#turned(occFromHex(this.db.session.lastOcc)))) this.#sound(`setup_${((n - 1) % 8) + 1}`);
   }
 
   /** Where are the white pieces? The black button moves the light, the white one starts. */
   #askSide() {
     this.db.phase = 'side';
     this.#settled();
-    this.#say('choose_side');
+    this.#sound('choose_side');
   }
 
   #side() { return this.db.flip && this.db.game.mode === 'vs_ai' ? 'b' : 'w'; }
@@ -206,16 +199,14 @@ export class MockBackend {
     this.db.game.side = this.#side();
     this.#settled();
     this.out.anim = 'start';
-    if (this.#opponentToMove()) {
-      this.out.poll = this.config.startMs;
-      this.#say('game_start_black');
-    } else this.#say('game_start');
+    if (this.#opponentToMove()) this.out.poll = this.config.startMs;
+    this.#soundWho('game_start');
   }
 
   /** Applies the chosen opponent. True if that started the game again. */
   #meetOpponent() {
     const d = this.db;
-    if (d.announce) this.#say('opponent_' + d.opponent);
+    if (d.announce) this.#sound('opponent_' + d.opponent);
     d.announce = false;
     if (!d.game || d.game.result) return false;
     const o = OPPONENTS[d.opponent];
@@ -278,8 +269,7 @@ export class MockBackend {
     if (chess.isGameOver()) { this.#endGame(chess); return; }
     if (!this.#opponentToMove()) {
       if (this.occ === this.#base()) { this.out.commit = true; d.illegal = null; }
-      if (made) this.#say('your_turn');
-      if (made || moved) this.#showCheck(chess);
+      if (made || moved) this.#playerTurn(chess);
       return;
     }
     if (!d.thinking) {
@@ -306,22 +296,8 @@ export class MockBackend {
     if (mv.flags.includes('q')) extra.push('a' + rank, 'd' + rank);
     if (mv.flags.includes('e')) extra.push(mv.to[0] + rank);
     d.step = { from: mv.from, to: mv.to, extra, capture: mv.flags.includes('c'), expected: occToHex(occFromChess(chess)) };
-    if (d.game.moves.length > 1) this.#sayStep(); // the start already said so
-    if (mv.promotion) this.#say('promote_queen');
-    const check = chess.inCheck() && !chess.isCheckmate();
-    if (check) this.#say('check');
-    const kind = mv.captured ? 'capture' : check ? 'check' : 'normal';
-    if (kind !== 'normal' || this.rand() < this.config.aiVoiceChance) {
-      const lines = AI_LINES[kind];
-      this.out.voice.push({ ai: this.#newVoice(lines[Math.floor(this.rand() * lines.length)]) });
-    }
-  }
-
-  #newVoice(text) {
-    this.db.voiceCounter += 1;
-    const id = 'v_' + this.db.voiceCounter;
-    this.db.voices[id] = { text, readyAt: this.now() + this.config.aiVoiceMs };
-    return id;
+    this.#playStep();
+    if (mv.promotion) this.#sound('promote_queen');
   }
 
   #lastIndex(sq, op) { return this.events.findLastIndex((e) => e.sq === sq && e.op === op); }
@@ -344,16 +320,17 @@ export class MockBackend {
       if (own) fine.push(own.slice(0, 2), own.slice(2, 4));
     }
     const stray = occToSquares(this.occ ^ this.#base()).some((sq) => !fine.includes(sq));
-    if (stray && !d.stray) this.#say('out_of_sync');
-    else if (this.pressed || this.chose) this.#sayStep();
+    if (stray && !d.stray) this.#sound('out_of_sync');
+    else if (this.pressed || this.chose) this.#playStep();
     d.stray = stray;
   }
 
   #victim() { const s = this.db.step; return s.capture && this.#lastIndex(s.to, 'lift') < 0; }
-  #sayStep() { this.#say(this.#victim() ? 'opponent_captures' : 'opponent_moved'); }
+  #playStep() { this.#soundWho(this.#victim() ? 'opponent_captures' : 'opponent_moved'); }
 
-  #showCheck(chess) {
-    if (!chess.inCheck()) return;
+  #playerTurn(chess) {
+    if (!chess.inCheck()) { this.#soundWho('your_turn'); return; }
+    this.#soundWho('check');
     const king = chess.findPiece({ type: 'k', color: chess.turn() })[0];
     const from = chess.attackers(king, chess.turn() === 'w' ? 'b' : 'w')[0];
     this.out.trail = { path: squarePath(from, king), c: C.RED, times: 2 };
@@ -388,8 +365,11 @@ export class MockBackend {
     d.game.moves.push(uciOf(mv));
     this.#settled();
     const chess = this.#position();
-    if (mv.promotion) this.#say('promote_queen');
-    if (chess.inCheck() && !chess.isCheckmate()) this.#say('check');
+    if (!chess.isGameOver()) {
+      if (mv.captured) this.#soundWho('player_captures');
+      if (mv.promotion) this.#sound('promote_queen');
+      if (chess.inCheck() && this.#opponentToMove()) this.#soundWho('player_checks');
+    }
     this.#advance(true);
   }
 
@@ -400,7 +380,7 @@ export class MockBackend {
     if (last && occHas(base, last.sq) && this.occ !== base && occToSquares(base & ~this.occ).some((sq) => this.#landed(sq, last.sq))) wrong.push(last.sq);
     if (!wrong.length) return; // the piece is still in hand
     this.db.illegal = [...diff(this.occ, base), ...wrong.map((sq) => ({ sq, c: C.RED, fx: 'blink' }))];
-    this.#say('illegal_move');
+    this.#sound('illegal_move');
   }
 
   /** First press: which piece. Second press: also where to. */
@@ -423,7 +403,7 @@ export class MockBackend {
     }
     this.db.phase = 'over';
     this.#settled();
-    this.#say(g.result);
+    if (g.result === 'draw') this.#sound('draw'); else this.#soundWho(g.result);
     if (g.result === 'win') this.out.anim = 'celebrate';
   }
 
@@ -497,7 +477,7 @@ export class MockBackend {
       ? { path: squarePath(s.from, s.to), c: C.BLUE } : null);
     const r = { state, commit: this.out.commit, leds: this.#leds(state).map((l) => ({ ...l, sq: turn(l.sq) })) };
     if (trail) r.trail = { ...trail, path: trail.path.map(turn) };
-    if (this.out.voice.length) r.voice = this.out.voice;
+    if (this.out.sounds.length) r.voice = this.out.sounds;
     if (this.out.anim) r.anim = this.out.anim;
     const poll = this.out.poll || (this.#waiting() ? this.config.waitPollMs : 0);
     if (poll) r.poll_ms = poll;

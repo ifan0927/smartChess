@@ -24,6 +24,38 @@ menu "Smart chessboard"
         default 38 if IDF_TARGET_ESP32S3
         default -1
 
+    config BOARD_SOUND
+        bool "Sound (MAX98357A amplifier on I2S)"
+        default y if IDF_TARGET_ESP32S3
+        default n
+        help
+            Needs a flash partition "sounds" (partitions_16mb.csv), so not for the 4 MB of the
+            ESP32-C3 dev board. Without it the sounds are only printed.
+
+    if BOARD_SOUND
+        choice BOARD_SOUND_SET
+            prompt "Pitch of the sounds"
+            default BOARD_SOUND_LOW
+            config BOARD_SOUND_LOW
+                bool "Low"
+            config BOARD_SOUND_MID
+                bool "Medium: five semitones higher, louder on a small speaker"
+        endchoice
+
+        config BOARD_I2S_DATA_GPIO
+            int "I2S data GPIO (DIN)"
+            default 6
+        config BOARD_I2S_BCLK_GPIO
+            int "I2S bit clock GPIO (BCLK)"
+            default 7
+        config BOARD_I2S_LRCLK_GPIO
+            int "I2S word select GPIO (LRC)"
+            default 15
+        config BOARD_AMP_GPIO
+            int "Amplifier enable GPIO, high = on (-1 = always on)"
+            default 5
+    endif
+
     config BOARD_NET_QEMU
         bool "Use the emulated Ethernet of QEMU instead of Wi-Fi"
         depends on ETH_USE_OPENETH

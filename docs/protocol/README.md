@@ -3,12 +3,13 @@
 Status: **v1, agreed 2026-12-13**; amended 2026-12-25 with the first backend
 (resync, sync detection, promotion swap, button meanings) and 2026-12-31 with the simpler
 play flow (no menus, no resume) and the second button (`src:"choose"`, `trail`, new `fx` and
-`anim` values, `game.flip`; all additive, `proto` stays 1).
+`anim` values, `game.flip`; all additive, `proto` stays 1), and 2027-01-01 (sound effects instead
+of voice lines; the field is still called `voice`).
 Any change here must be mirrored in `firmware/` and `backend/` in the same PR,
 and in the browser board simulator.
 
 Related files:
-- `system-voices.md` – catalog of pre-recorded system voice keys (part of the protocol)
+- `sounds.md` – catalog of the sounds and their keys (part of the protocol)
 - `schema/` – JSON Schema (draft 2020-12) for every request / response body
 - `examples/` – example bodies, validated against the schemas
 - `user-stories.md` – power-on to game-over walkthrough used to check this design
@@ -21,9 +22,8 @@ Related files:
 3. **Backend always returns a full LED frame.** Squares not listed are off. Receiving the
    same response twice gives the same result.
 4. **One endpoint drives everything** (`POST /v1/report`). A browser simulator only needs
-   to implement `hello`, `report` and `voice`.
-5. **Move replies are immediate.** AI (LLM + TTS) voice is fetched separately and never
-   blocks play.
+   to implement `hello` and `report`.
+5. **Move replies are immediate.** Nothing else is fetched; the sounds are in the board's flash.
 
 ## 2. Transport and auth
 
@@ -62,16 +62,16 @@ after a `409` or an offline spell.
 |---|---|
 | `proto` | Protocol major version (this document = 1) |
 | `fw` | Firmware version |
-| `voice_pack` | Version of the system voice catalog burned into flash (`system-voices.md`) |
+| `voice_pack` | Version of the sound catalog in the board's flash (`sounds.md`) |
 | `boot_id` | Random id generated at each boot (8+ hex chars). Scopes `seq` |
 | `occ` | Current occupancy, so the backend can start a game or setup guidance |
 | `reason` | Optional. `"boot"` (default): first `/hello` after power-on. `"resync"`: this boot already had a successful `/hello` |
 
 Response: a normal [Response](#5-response) describing the current screen
 (setup guidance or the game).
-- `boot`: greeting, then **always a new game**: setup guidance, or the game itself if all
+- `boot`: **always a new game**: setup guidance, or the game itself if all
   pieces already stand on the start position. An unfinished game is dropped.
-- `resync`: the screen the player was on, without greeting. The game goes on.
+- `resync`: the screen the player was on. The game goes on.
 
 `commit` has no meaning in a `/hello` response, because the request carries no events. The
 board keeps its event buffer and, if it is not empty, sends a `report` right away. `seq`
@@ -119,7 +119,7 @@ What a button does is decided by the backend:
 | Nothing has moved | Nothing. With the backend option `-hints` (off): first press = which piece, second = also where to | Show the last move again. Before anybody has moved: back to `choose_side` |
 | Pieces are gone from their squares and nothing else is wrong (still in hand, fallen off, only the captured piece taken away) | Light the squares that lack a piece | Nothing |
 | Three or more pieces are off their squares in the middle of a game (packing up, board fell over) | Switch between the lights for the start position and the lights for the running game | Nothing |
-| Setup | Repeat the instruction | Nothing |
+| Setup | Nothing | Nothing |
 | Opponent's move to be made on the board | Not needed. Repeats the instruction, or settles it if an event was missed | Repeat the instruction |
 | Game over | Nothing | Show the last move again, unless the player won |
 
@@ -136,13 +136,15 @@ What the pieces do, without a press:
 | Pieces put back as they were before the player's last move | That move is taken back, together with the computer's answer. If the answer was not made on the board yet, only the own piece goes back |
 
 **Choosing the side.** The sensors cannot tell white from black. When all 32 pieces are in place
-the response has `anim:"ready"`, voice `choose_side` and white light on the two ranks where the
+the response has `anim:"ready"`, the sound `choose_side` and white light on the two ranks where the
 backend believes the **white pieces** stand: near the buttons at first. The choose button
 moves the light to the far side and back, the confirm button starts. A player who wants black puts
 the black pieces in front and moves the light to the far side. Lifting a piece leads back to setup.
 
-**Start.** `anim:"start"` with `game_start`, or `game_start_black` and `poll_ms:1500` if the
-computer moves first; its move comes with the next response.
+**Start.** `anim:"start"` with the sound `game_start_<who>`. If the computer moves first, the
+response also has `poll_ms:2500` and the move comes with the next one. That wait follows the longer
+of the two: the sound (about 2.5 s) and the animation (1.5 s). Change it with them (`startMS` in
+`backend/internal/game/machine.go`).
 
 **Your turn.** The player's pieces have `fx:"glow"` in yellow. When a piece is lifted, only its legal
 squares are lit. When it stands on one of them, that square is white with `fx:"breathe"`: press
@@ -153,14 +155,10 @@ confirm.
 - Lower `seq` for the current `boot_id` → `409 stale_seq`.
 - A new `boot_id` is accepted only after `/hello` for it.
 
-### 4.3 `GET /v1/voice/{id}`
+### 4.3 Removed
 
-Fetches an AI voice line (LLM + TTS) referenced by `{"ai":"<id>"}` in a response.
-
-- `200` – `audio/wav`, 16 kHz, mono, 16-bit PCM, streamed. The backend may hold the
-  request until TTS is ready (up to ~10 s), then starts streaming.
-- `204` – not ready in time or generation failed: skip it.
-- `404` – unknown id: skip it.
+`GET /v1/voice/{id}` (AI voice lines) was never used and went on 2027-01-01 together with the
+spoken lines, see `sounds.md`.
 
 ### 4.4 Character cards: `GET` and `POST /c/{code}`
 
@@ -195,7 +193,7 @@ one-shot and only sent at the transition:
   "state": "await_opponent_sync",
   "commit": true,
   "leds": [{"sq":"e7","c":"#0080FF"},{"sq":"e5","c":"#0080FF","fx":"blink"}],
-  "voice": [{"sys":"opponent_moved"},{"ai":"v_123"}],
+  "voice": [{"sys":"player_captures_easy"},{"sys":"opponent_moved_easy"}],
   "anim": null,
   "trail": {"path":["e7","e6","e5"],"c":"#0080FF"},
   "poll_ms": null,
@@ -210,7 +208,7 @@ one-shot and only sent at the transition:
 | `state` | yes | See [§6](#6-states). Informational: firmware must not branch on it (except for logging); the simulator shows it |
 | `commit` | yes | `true` = the backend has absorbed the events of **this request** into a new base. The board deletes those events from its buffer (events that happened while the request was in flight stay) |
 | `leds` | yes | Full frame. `fx`: see below, default `"solid"`; firmware shows a value it does not know as solid. Squares not listed are off |
-| `voice` | no | Ordered list of clips: `{"sys":"<key>"}` (pre-recorded, see `system-voices.md`) or `{"ai":"<id>"}` (fetch via `/v1/voice/{id}`). **Present** → stop whatever is playing and play this list. **Absent / null** → leave current playback alone. `[]` → stop playback |
+| `voice` | no | Ordered list of sounds, `{"sys":"<key>"}`, see `sounds.md`. **Present** → start this list now; it replaces what was still waiting of an earlier list, and a sound that is playing rings out. **Absent / null** → change nothing. `[]` → stop all sound |
 | `anim` | no | Built-in firmware animation, played instead of `leds` until done, see below |
 | `trail` | no | A light that runs along `path` (2–8 squares, first to last) in color `c`, on top of `leds`: about 1 s, then 0.5 s pause. `times` = how often; without it for as long as the screen is shown |
 | `poll_ms` | no | If set, the board sends a `report` with no new input after this many ms even if nothing changed (e.g. AI still thinking, or waiting for a character card before the first move, §4.4). Absent = don't poll |
@@ -243,7 +241,7 @@ that response has different `leds`, its own `anim` or its own `trail`.
 | `opponent_thinking` | Engine still computing; response carries `poll_ms` and usually `anim:"thinking"` |
 | `await_opponent_sync` | Opponent move shown: blue = piece to move, blinking blue = where to, and a blue `trail` until the piece is lifted. A piece to be captured blinks red first. Detected automatically from `occ` + `events` (see below) |
 | `out_of_sync` | After a press during that tidying: guidance back to the running game. Otherwise other pieces are out of place while the opponent's move waits (knocked over, wrong piece moved). Green/red guidance to the position after that move |
-| `menu`, `promotion_select` | Reserved, not sent. v1 always promotes to a queen (voice `promote_queen`) |
+| `menu`, `promotion_select` | Reserved, not sent. v1 always promotes to a queen (sound `promote_queen`) |
 | `game_over` | Checkmate or draw. A win shows a smile in yellow, a defeat the king in red. Moving a piece leads to `setup` |
 
 **Captures need events.** With the opponent's capture, lifting the capturing piece already
@@ -259,7 +257,7 @@ even though the backend is already waiting for the opponent's move.
 swapped pieces do not pass as the old position. A legal move always wins over a takeback.
 
 An illegal move is **not** an error: `200`, `state` stays `await_player`, `commit:false`,
-red LEDs and `{"sys":"illegal_move"}`.
+red LEDs and the sound `illegal_move`.
 
 ## 7. Errors
 
@@ -277,11 +275,10 @@ The board keeps its current LED frame and overlays a local status effect.
 
 ## 8. Firmware behaviour rules (the simulator must follow them too)
 
-1. **One request in flight** (`/hello` or `/report`; one `/voice` download may run in
-   parallel). Changes that happen meanwhile are queued and go in the next
+1. **One request in flight** (`/hello` or `/report`). Changes that happen meanwhile are queued and go in the next
    `report`. Knob rotations during that time are summed into one `delta`.
 2. **Debounce** every square (buttons: §4.2): a change counts only after it is stable for ~80 ms.
-3. **Timeouts:** 10 s for `/hello` and `/report` (Cloud Run cold start), 12 s for `/voice`.
+3. **Timeouts:** 10 s for `/hello` and `/report` (Cloud Run cold start).
    If no response after 0.5 s, show the local "waiting" effect.
 4. **Offline takeover** (later, not in the first version, see `../decisions.md`; until then the
    board only plays `sys:offline_mode` and keeps retrying)**:** after ~30 s of failed retries, play `sys:offline_mode` and
@@ -293,8 +290,8 @@ The board keeps its current LED frame and overlays a local status effect.
    handshake costs several round trips. If a reused connection turns out to be closed, open a
    new one and send the same request again (same `seq`).
 5. **Idle:** firmware dims LEDs on its own after a few minutes without changes. No heartbeat.
-6. **Voice:** system clips play from flash by key. If a key is unknown (older
-   `voice_pack`), skip it.
+6. **Sound:** sounds play from flash by key. If a key is unknown (older `voice_pack`), skip it.
+   The board plays its own sounds (`sounds.md`) at once, on top of the backend's.
 7. **Local light:** when a piece is lifted, light its square in soft yellow (`#664C00`, steady) at once,
    without waiting for the response. It goes off when the piece is put back, or with the first
    response to a request that was built after the lift. If the backend's frame already lights that
@@ -304,5 +301,5 @@ The board keeps its current LED frame and overlays a local status effect.
 
 - Additive optional fields do not change `proto`. Clients ignore unknown fields.
 - Breaking changes bump `proto` and the path (`/v2/`).
-- Adding system voice keys bumps `voice_pack`; the backend only sends keys the board's
+- Adding sound keys bumps `voice_pack`; the backend only sends keys the board's
   `voice_pack` has.

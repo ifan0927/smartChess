@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -293,12 +294,33 @@ func (b *board) tap(opponent string) string {
 	return out.Applies
 }
 
-func (b *board) voice() []string {
+// sounds are the keys of the last response, without the name of the opponent, which has to
+// be the one of the game. Every key must have a file.
+func (b *board) sounds() []string {
+	b.t.Helper()
 	var out []string
 	for _, c := range b.last.Voice {
+		if _, err := os.Stat("../../../firmware/board/sounds/low/" + c.Sys + ".wav"); err != nil {
+			b.t.Fatal(err)
+		}
+		i := strings.LastIndex(c.Sys, "_")
+		if who := c.Sys[i+1:]; game.ValidOpponent(who) && !strings.HasPrefix(c.Sys, "opponent_"+who) {
+			if who != b.opponent() {
+				b.t.Fatalf("%s in a game against %s", c.Sys, b.opponent())
+			}
+			c.Sys = c.Sys[:i]
+		}
 		out = append(out, c.Sys)
 	}
 	return out
+}
+
+func (b *board) opponent() string {
+	g := b.state().Game
+	if g.Mode == game.ModeTwoPlayer {
+		return game.OpponentFamily
+	}
+	return map[int]string{game.LevelBeginner: game.OpponentBeginner, game.LevelEasy: game.OpponentEasy, game.LevelStrong: game.OpponentStrong}[g.Level]
 }
 
 func (b *board) led(s string) string {
@@ -336,10 +358,10 @@ func (b *board) state() *game.State {
 
 func (b *board) moves() string { return strings.Join(b.state().Game.Moves, " ") }
 
-func (b *board) want(state string, voice ...string) {
+func (b *board) want(state string, sounds ...string) {
 	b.t.Helper()
-	if b.last.State != state || !slices.Equal(b.voice(), voice) {
-		b.t.Fatalf("got %s %v, want %s %v\n%s", b.last.State, b.voice(), state, voice, b.raw)
+	if b.last.State != state || !slices.Equal(b.sounds(), sounds) {
+		b.t.Fatalf("got %s %v, want %s %v\n%s", b.last.State, b.sounds(), state, sounds, b.raw)
 	}
 }
 
@@ -370,7 +392,7 @@ func (b *board) start(opponent, side string) {
 	b.t.Helper()
 	b.tap(opponent)
 	b.hello(protocol.ReasonBoot)
-	b.want("choose_side", "hello", "opponent_"+opponent, "choose_side")
+	b.want("choose_side", "opponent_"+opponent, "choose_side")
 	b.begin(side)
 }
 
@@ -385,8 +407,8 @@ func (b *board) begin(side string) {
 	}
 	b.press()
 	if side == "black" && b.last.Game.Mode == game.ModeVsAI {
-		b.want("opponent_thinking", "game_start_black")
-		if b.last.PollMS != 1500 {
+		b.want("opponent_thinking", "game_start")
+		if b.last.PollMS != 2500 {
 			b.t.Fatalf("poll %d", b.last.PollMS)
 		}
 	} else {
@@ -418,7 +440,7 @@ func (b *board) play(moves string) {
 		b.move(m)
 		b.press()
 		if n := b.state().Game.Moves; len(n) == 0 || n[len(n)-1] != m {
-			b.t.Fatalf("move %s was not accepted: %s %v", m, b.last.State, b.voice())
+			b.t.Fatalf("move %s was not accepted: %s %v", m, b.last.State, b.sounds())
 		}
 	}
 }

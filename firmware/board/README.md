@@ -2,7 +2,8 @@
 
 負責 Wi-Fi、跟後端溝通、斷線重試。協定見 [`docs/protocol/`](../../docs/protocol/README.md)。
 
-感測板還沒接上，所以棋子先用打字模擬（`move e2 e4`），亮燈的格子和語音也先印在畫面上。
+感測板還沒接上，所以棋子先用打字模擬（`move e2 e4`），亮燈的格子先印在畫面上。音效會印出名稱，ESP32-S3 主控板還會從喇叭播出來。
+
 | 按鈕 | 打字 | ESP32-C3 開發板 | 主控板（ESP32-S3） |
 |---|---|---|---|
 | 白鍵 = 確定 | `press` | **BOOT 鍵**（GPIO 9） | GPIO 4 |
@@ -94,9 +95,26 @@ show             看盤面、亮燈的格子、連線狀態
 
 ## 指令
 
-`help` 會列出全部。`wifi list`、`wifi remove <名稱>`、`backend`（看目前設定，不顯示 token）、`clear`（收走全部棋子）、`restart`。
+`help` 會列出全部。`sound <名稱>` 試喇叭（見下面）。`wifi list`、`wifi remove <名稱>`、`backend`（看目前設定，不顯示 token）、`clear`（收走全部棋子）、`restart`。
 
 重開板子 = 新的一盤，模擬的棋子也會清空。
+
+## 音效
+
+只有 ESP32-S3（主控板上的 MAX98357A 放大器）會出聲；C3 開發板的 flash 只有 4 MB，放不下音效，只會印出 `sound=…`。`idf.py flash` 會連同音效一起燒進去，約 3.5 MB，所以第一次比較久。
+
+```
+sound win_easy         播一段，名稱見 docs/protocol/sounds.md
+sound volume 8         音量 0–10（平常是後端設定的 6），重開後恢復
+```
+
+現在用的是「低」音高。喇叭聽起來太小聲的話，換成「中」（高 5 個半音）：`idf.py menuconfig`，選 `Smart chessboard` → `Pitch of the sounds` → `Medium`，再 `idf.py build flash`。
+
+接線（主控板已經接好，不用動手）：資料 GPIO 6、BCLK 7、LRCLK 15、放大器開關 5。安靜半秒後會關掉放大器，避免底噪。**喇叭兩條線都不能接 GND。**
+
+> 還沒在真的喇叭上聽過。在模擬器裡只確認了音效讀得到，聽不到聲音。
+
+S3 的 flash 分割改成 `partitions_16mb.csv`：兩格各 2 MB 的程式（以後可以用網路更新）、6 MB 音效。
 
 ## 正式後端
 
@@ -110,6 +128,8 @@ backend https://chess.fanofcode.online nephew-01 <token>
 
 | 檔案 | 內容 |
 |---|---|
+| `../components/sound/` | 混音和 I2S 播放。混音沒有 I/O，可以在電腦上測 |
+| `sounds/` | [音效檔、來源和授權](sounds/README.md) |
 | `../components/board_link/` | 協定邏輯：事件緩衝、`seq`、重試、重新同步、離線、剛拿起的棋子先亮燈、兩顆按鈕。沒有 I/O，可以在電腦上測 |
 | `main/main.c` | 主迴圈，唯一會改狀態的 task，其他 task 只傳訊息給它 |
 | `main/backend.c` | HTTP(S)：保持連線、10 秒逾時 |
@@ -123,6 +143,7 @@ backend https://chess.fanofcode.online nephew-01 <token>
 
 ```sh
 ../components/board_link/host_test/run.sh      # 協定邏輯，要先載入 ESP-IDF
+../components/sound/host_test/run.sh           # 混音，不需要 ESP-IDF
 
 idf.py -B build-qemu -DSDKCONFIG=build-qemu/sdkconfig \
   -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.qemu" -DIDF_TARGET=esp32c3 build
@@ -133,7 +154,7 @@ test/e2e_qemu.py build-qemu                    # 模擬的 C3 接真的 Go 後�
 
 ## 還沒做
 
-- 感測板、棋盤 LED、播放語音。燈效（閃爍、呼吸、路線光、開始動畫）的資料已經解析好，還沒有畫到真的 LED 上
+- 感測板、棋盤 LED。燈效（閃爍、呼吸、路線光、開始動畫）的資料已經解析好，還沒有畫到真的 LED 上
 - 沒網路時在本機繼續下棋（第一版決定不做）：離線時只會一直重連
 - 連不上 Wi-Fi 時，用手機設定的頁面
 - ESP32-S3 N16R8 只確認能編譯

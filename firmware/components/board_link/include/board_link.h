@@ -21,7 +21,7 @@
 
 #define BOARD_LINK_MAX_EVENTS 128
 #define BOARD_LINK_MAX_INPUTS 8
-#define BOARD_LINK_MAX_VOICE 8
+#define BOARD_LINK_MAX_SOUNDS 8
 #define BOARD_LINK_REQUEST_SIZE 6144
 
 typedef enum {
@@ -61,11 +61,6 @@ typedef struct {
 } board_trail_t;
 
 typedef struct {
-    bool ai;                    // false: system voice key, true: id for /v1/voice/{id}
-    char id[40];
-} board_voice_t;
-
-typedef struct {
     bool active;
     char id[40];
     char fen[100];
@@ -83,9 +78,9 @@ typedef struct {
     board_anim_t anim;          // read it through board_link_anim()
     board_trail_t trail;        // read it through board_link_trail()
     board_game_t game;          // last known game, for playing on offline
-    uint32_t voice_rev;         // +1: stop the current playback and play this list
-    int voice_count;
-    board_voice_t voice[BOARD_LINK_MAX_VOICE];
+    uint32_t sound_rev;         // +1: play this list of keys (docs/protocol/sounds.md), 0 = silence
+    int sound_count;
+    char sounds[BOARD_LINK_MAX_SOUNDS][32];
     uint32_t settings_rev;
     int volume, brightness;
 } board_view_t;

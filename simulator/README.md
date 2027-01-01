@@ -39,11 +39,11 @@ cd simulator && npm test
 | 選擇（黑） | C 鍵。選邊時按 = 白光換邊，下棋中按 = 再看一次上一步 |
 | 擺好，白棋／黑棋在前 | 感應器分不出顏色，所以兩種擺法送出去的資料一樣，要靠兩顆按鈕告訴棋盤 |
 | 角色卡 | 換對手：🐣 簡單、🦖 厲害、👨‍👩‍👧 家人。接真正的後端時會打開手機會看到的那個網頁；mock 直接換 |
-| 字幕 | 正在播的語音。系統語音用瀏覽器 TTS 念 `system-voices.md` 的文字；AI 語音用比較高的音調 |
+| 字幕 | 正在播的音效和意思（`docs/protocol/sounds.md`）。聲音和棋盤用同一批檔案（`firmware/board/sounds/low/`）。瀏覽器要先點過畫面才會出聲，所以剛開頁面的開機音效聽不到，按「重開機」就有 |
 | 邊框效果 | 韌體本機燈效：白 = 開機中、藍 = 等回應超過 0.5 秒、橘 = 重試中、紅 = 離線、紫 = 需要大人 |
 | 協定紀錄 | 每個請求 / 回應，點開看 JSON；每筆都用 `docs/protocol/schema` 驗證（✓ / schema ✗）。可下載 JSON |
 | 故障注入 | 下一個請求：5xx、逾時、回應遺失（測冪等重送）、冷啟動、401、426、409；斷網開關 |
-| Mock 後端設定 | 網路延遲、AI 思考時間（≥ 1 秒會走 `opponent_thinking` + `poll_ms`）、AI 語音生成時間 / 失敗 |
+| Mock 後端設定 | 網路延遲、AI 思考時間（≥ 1 秒會走 `opponent_thinking` + `poll_ms`） |
 | 連線目標 | 切換真實後端 / mock，填 URL、token、`X-Board-Id`（`-dev` 後端要用 `sim-` 開頭） |
 
 棋子位置（和 mock 後端的棋局）存在 localStorage，重新整理頁面 = 拔插頭重開機，所以會開新的一盤。
@@ -59,7 +59,7 @@ cd simulator && npm test
 - 連續失敗約 30 秒 → 播 `offline_mode` 轉離線（**模擬器沒有本機引擎**，只停在離線狀態，每 15 秒自動重試）
 - 401 / 426 → 播 `need_adult` 停止；409 → 重送 `/hello`（`reason:"resync"`）
 - `poll_ms` 到了送一個沒有 input 的 `report`
-- 語音：`voice` 有值就打斷重播、沒有就不動、`[]` 停止；AI 語音另外用 `GET /v1/voice/{id}` 抓
+- 音效：`voice` 有值就馬上播新的清單（正在播的那一段播完為止）、沒有就不動、`[]` 停止；拿起、放下、按鍵由棋盤自己馬上播
 
 ## Mock 後端的範圍
 
@@ -71,7 +71,6 @@ cd simulator && npm test
 - 對手：簡單 = 隨機、厲害 = 貪吃一步，幫忙 = 兩步 minimax。只是讓它能玩
 - 棋步判斷：列出所有合法棋步，找走完後 `occ` 跟現在一樣的；有好幾個時（例如后可以吃兩顆不同的子）
   選「最近被拿起過」的目標格
-- AI 語音：mock 回文字，模擬器用 TTS 念；真實後端會回 WAV
 
 ## 檔案
 
@@ -81,7 +80,7 @@ simulator/
   js/main.js          畫面、實體棋子（手上 / 盒子）
   js/firmware.js      模擬韌體（協定 §8）
   js/transport.js     MockTransport（含故障注入）/ HttpTransport
-  js/voice.js         語音佇列、系統語音清單解析
+  js/sound.js         播放音效、音效清單解析
   js/schema.js        小型 JSON Schema 驗證器（只支援 schema 用到的關鍵字）
   js/occ.js           格子 / bitmap 工具
   js/mock/            mock 後端與簡易引擎

@@ -61,7 +61,6 @@ main { display: flex; gap: 16px; padding: 12px 16px; align-items: flex-start; fl
 
 #subtitle { margin: 8px 0; min-height: 22px; padding: 4px 8px; background: var(--panel); border-radius: 6px; max-width: calc(var(--sq) * 8 + 40px); }
 #subtitleLabel { color: var(--muted); margin-right: 8px; font-family: ui-monospace, monospace; font-size: 12px; }
-#subtitle.ai #subtitleText { color: #8fd3ff; }
 
 #controls { display: flex; gap: 24px; align-items: flex-end; margin: 8px 0; }
 .cards button { font-size: 26px; width: 56px; height: 56px; border-radius: 8px; }
@@ -91,7 +90,7 @@ summary { cursor: pointer; font-weight: bold; }
 #log .okschema { color: #7bd88f; }
 #log pre { white-space: pre-wrap; word-break: break-all; background: #1b1d21; padding: 6px; border-radius: 4px; margin: 4px 0; }
 #log li:not(.open) pre { display: none; }
-#voiceHistory { font-size: 12px; padding-left: 18px; max-height: 200px; overflow: auto; }
+#soundHistory { font-size: 12px; padding-left: 18px; max-height: 200px; overflow: auto; }
 #gameJson { font-size: 12px; white-space: pre-wrap; word-break: break-all; }
 
 #guidance { margin-bottom: 8px; padding: 6px 10px; background: var(--panel); border-left: 3px solid var(--accent); border-radius: 4px; max-width: calc(var(--sq) * 8 + 40px); min-height: 34px; }

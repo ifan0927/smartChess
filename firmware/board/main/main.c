@@ -18,6 +18,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "net.h"
+#include "sound.h"
 #include "status_led.h"
 
 static const char *TAG = "board";
@@ -105,10 +106,10 @@ static void show(void)
     }
 }
 
-// Prints what changed. LEDs and sound will be driven from here once they are connected.
+// Prints what changed and plays the sounds. LEDs will be driven from here once connected.
 static void render(int64_t now)
 {
-    static uint32_t rev, voice_rev, settings_rev;
+    static uint32_t rev, sound_rev, settings_rev;
     static board_effect_t effect = BOARD_EFFECT_BOOT;
     const board_view_t *v = &board.view;
 
@@ -116,16 +117,18 @@ static void render(int64_t now)
         rev = v->rev;
         print_lights(now);
     }
-    if (v->voice_rev != voice_rev) {
-        voice_rev = v->voice_rev;
-        printf("voice=");
-        for (int i = 0; i < v->voice_count; i++) {
-            printf("%s%s%s", i ? "," : "", v->voice[i].ai ? "ai:" : "", v->voice[i].id);
+    if (v->sound_rev != sound_rev) {
+        sound_rev = v->sound_rev;
+        printf("sound=");
+        for (int i = 0; i < v->sound_count; i++) {
+            printf("%s%s", i ? "," : "", v->sounds[i]);
         }
         printf("\n");
+        sound_play_list(v->sounds, v->sound_count);
     }
     if (v->settings_rev != settings_rev) {
         settings_rev = v->settings_rev;
+        sound_set_volume(v->volume);
         app_config_save_settings(v->volume, v->brightness);
     }
     board_effect_t e = board_link_effect(&board, now);
@@ -139,6 +142,9 @@ static void render(int64_t now)
 static void set_occ(uint64_t occ, int64_t now)
 {
     uint64_t lifted = board.occ & ~occ;
+    if (occ != board.occ) {
+        sound_play(occ & ~board.occ ? "place" : "lift");
+    }
     board_link_set_occ(&board, occ, now);
     for (int sq = 0; sq < 64; sq++) {
         if (lifted >> sq & 1 && board.lift_id[sq]) {
@@ -157,6 +163,7 @@ static void handle(const message_t *m, int64_t now)
         set_occ(m->occ, now);
         break;
     case MSG_INPUT:
+        sound_play("press");
         board_link_input(&board, m->input);
         break;
     case MSG_SHOW:
@@ -177,6 +184,7 @@ static void on_button(button_event_t event, const char *name, board_input_t pres
 {
     if (event != BUTTON_NONE) {
         printf("button %s%s\n", name, event == BUTTON_LONG ? " (held)" : "");
+        sound_play("press");
         board_link_input(&board, event == BUTTON_LONG ? held : press);
     }
 }
@@ -224,6 +232,16 @@ void app_main(void)
     button_init(CONFIG_BOARD_CONFIRM_GPIO);
     button_init(CONFIG_BOARD_CHOOSE_GPIO);
     status_led_init(CONFIG_BOARD_STATUS_LED_GPIO);
+#if CONFIG_BOARD_SOUND
+    const sound_config_t sound = {
+        .data_gpio = CONFIG_BOARD_I2S_DATA_GPIO,
+        .bclk_gpio = CONFIG_BOARD_I2S_BCLK_GPIO,
+        .lrclk_gpio = CONFIG_BOARD_I2S_LRCLK_GPIO,
+        .amp_gpio = CONFIG_BOARD_AMP_GPIO,
+    };
+    ESP_ERROR_CHECK(sound_start(&sound));
+    sound_play("boot");
+#endif
 
     ESP_ERROR_CHECK(net_start(on_network_up)); // also turns on the radio, the source of esp_random()
     char boot_id[17];

@@ -10,6 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "net.h"
+#include "sound.h"
 
 static console_callbacks_t board;
 static uint64_t occ;            // the simulated pieces, only used by the console task
@@ -164,6 +165,19 @@ static int cmd_choose(int argc, char **argv)
     return 0;
 }
 
+static int cmd_sound(int argc, char **argv)
+{
+    if (argc == 3 && !strcmp(argv[1], "volume")) {
+        sound_set_volume(atoi(argv[2])); // until the backend sends its settings again
+        return 0;
+    }
+    if (argc != 2) {
+        return usage("sound <key> | sound volume <0-10>   (keys: docs/protocol/sounds.md)");
+    }
+    sound_play(argv[1]);
+    return 0;
+}
+
 static int cmd_show(int argc, char **argv)
 {
     board.show();
@@ -177,6 +191,7 @@ esp_err_t console_start(const console_callbacks_t *callbacks)
         {.command = "backend", .help = "Backend: backend <url> <board-id> <token>. Without arguments: show it", .func = cmd_backend},
         {.command = "restart", .help = "Restart the board", .func = cmd_restart},
         {.command = "show", .help = "Show pieces, lit squares and connection", .func = cmd_show},
+        {.command = "sound", .help = "Try the speaker: sound win_easy | sound volume <0-10>", .func = cmd_sound},
         {.command = "setup", .help = "Put all pieces on the start position", .func = cmd_setup},
         {.command = "clear", .help = "Take all pieces off the board", .func = cmd_clear},
         {.command = "lift", .help = "Lift a piece: lift e2", .func = cmd_lift},

@@ -1,5 +1,5 @@
 {"state":"await_opponent_sync","commit":true,
  "leds":[{"sq":"e7","c":"#0080FF"},{"sq":"e5","c":"#0080FF","fx":"blink"}],
  "trail":{"path":["e7","e6","e5"],"c":"#0080FF"},
- "voice":[{"sys":"opponent_moved"},{"ai":"v_123"}],
+ "voice":[{"sys":"player_captures_strong"},{"sys":"opponent_moved_strong"}],
  "game":{"id":"g_20261213_01","fen":"rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2","side":"w","mode":"vs_ai","level":1}}
