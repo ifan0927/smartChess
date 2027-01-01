@@ -295,6 +295,10 @@ The board keeps its current LED frame and overlays a local status effect.
 5. **Idle:** firmware dims LEDs on its own after a few minutes without changes. No heartbeat.
 6. **Voice:** system clips play from flash by key. If a key is unknown (older
    `voice_pack`), skip it.
+7. **Local light:** when a piece is lifted, light its square in soft yellow (`#664C00`, steady) at once,
+   without waiting for the response. It goes off when the piece is put back, or with the first
+   response to a request that was built after the lift. If the backend's frame already lights that
+   square, that light stays, except for `glow`.
 
 ## 9. Versioning
 

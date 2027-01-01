@@ -134,3 +134,25 @@ test('events from an offline spell are reported after the resync; presses are ig
   assert.deepEqual(last.request.events.map((e) => e.sq), ['a2']);
   assert.equal(fw.events.length, 0, 'committed in setup');
 });
+
+test('a lifted square lights locally until a response that knows about the lift', async () => {
+  const { fw } = setup({ latencyMs: 200, ready: true });
+  fw.boot();
+  await idle(fw);
+  fw.sensor('e2', false);
+  await wait(120); // debounce; the report is on its way
+  assert.ok(fw.lifted.has('e2'));
+  fw.sensor('d2', false);
+  await wait(120);
+  assert.ok(fw.lifted.has('d2'), 'lifted after that report was built');
+  await idle(fw);
+  assert.equal(fw.lifted.size, 0);
+  fw.transport.networkDown = true;
+  fw.sensor('a2', false);
+  await wait(120);
+  assert.ok(fw.lifted.has('a2'));
+  fw.sensor('a2', true);
+  await wait(120);
+  assert.ok(!fw.lifted.has('a2'), 'put back');
+  fw.powerOff();
+});

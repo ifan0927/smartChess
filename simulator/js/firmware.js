@@ -50,7 +50,10 @@ export class Firmware {
       if (now === this.sensed.has(sq)) return; // bounced back: no event
       if (now) this.sensed.add(sq); else this.sensed.delete(sq);
       if (!this.powered) return;
-      this.events.push({ id: ++this.eventId, sq, op: now ? 'place' : 'lift', t: Math.round(performance.now() - this.t0) });
+      const id = ++this.eventId;
+      if (now) this.lifted.delete(sq); else this.lifted.set(sq, id);
+      this.onChange();
+      this.events.push({ id, sq, op: now ? 'place' : 'lift', t: Math.round(performance.now() - this.t0) });
       if (this.events.length > EVENT_BUFFER) { this.events.shift(); this.overflow = true; }
       this.dirty = true;
       this.pump();
@@ -71,6 +74,7 @@ export class Firmware {
     this.t0 = performance.now();
     this.events = [];
     this.eventId = 0;
+    this.lifted = new Map(); // sq -> id of a lift the backend has not answered yet (local light)
     this.overflow = false;
     this.inputs = [];
     this.inFlight = null; // {path, since, attempt}
@@ -158,6 +162,7 @@ export class Firmware {
   async #send(path, body, eventIds) {
     const gen = this.gen;
     const flight = { path, body, since: performance.now(), attempt: 0 };
+    const known = this.eventId; // the newest event this request knows about
     this.inFlight = flight;
     this.onChange();
     for (;;) {
@@ -188,6 +193,7 @@ export class Firmware {
           this.helloReason = 'resync';
           if (this.events.length) this.dirty = true; // the backend may have missed them
         }
+        for (const [sq, id] of this.lifted) if (id <= known) this.lifted.delete(sq);
         this.#apply(res.body, eventIds);
         break;
       }

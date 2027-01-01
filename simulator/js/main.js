@@ -483,6 +483,11 @@ function currentLeds() {
     if (l.fx === 'glow') level = age % GLOW_EVERY_MS < GLOW_MS ? 0.75 * Math.sin((Math.PI * (age % GLOW_EVERY_MS)) / GLOW_MS) : 0;
     if (level > 0.02) out[l.sq] = [l.c, level];
   }
+  // Just lifted, no answer yet: the firmware lights the square itself (protocol §8).
+  for (const sq of fw.lifted?.keys() || []) {
+    const l = (leds || []).find((x) => x.sq === sq);
+    if (!l || l.fx === 'glow') out[sq] = ['#664C00', 1];
+  }
   const run = now - (fw.trailAt || 0);
   if (trail && (!trail.times || run < trail.times * TRAIL_MS)) {
     const head = ((run % TRAIL_MS) / 1000) * trail.path.length;

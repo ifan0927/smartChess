@@ -1,0 +1,3 @@
+# Dev boards used here have at least 4 MB of flash.
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_FREERTOS_HZ=1000

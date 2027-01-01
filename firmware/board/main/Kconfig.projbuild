@@ -1,0 +1,34 @@
+menu "Smart chessboard"
+
+    config BOARD_CONFIRM_GPIO
+        int "Confirm button (white) GPIO (-1 = none)"
+        default 9 if IDF_TARGET_ESP32C3
+        default 4 if IDF_TARGET_ESP32S3
+        default -1
+        help
+            Active low, the internal pull-up is used. ESP32-C3: the BOOT button of the dev
+            board. ESP32-S3: the main board (hardware/main-board), use 0 for the BOOT button.
+
+    config BOARD_CHOOSE_GPIO
+        int "Choose button (black) GPIO (-1 = none)"
+        default 10 if IDF_TARGET_ESP32C3
+        default 8 if IDF_TARGET_ESP32S3
+        default -1
+        help
+            Active low, the internal pull-up is used. The ESP32-C3 dev board has no second
+            button: connect a button, or touch a wire, between this pin and GND.
+
+    config BOARD_STATUS_LED_GPIO
+        int "Onboard RGB LED GPIO (-1 = none)"
+        default 8 if IDF_TARGET_ESP32C3
+        default 38 if IDF_TARGET_ESP32S3
+        default -1
+
+    config BOARD_NET_QEMU
+        bool "Use the emulated Ethernet of QEMU instead of Wi-Fi"
+        depends on ETH_USE_OPENETH
+        default n
+        help
+            Only for test/e2e_qemu.py.
+
+endmenu

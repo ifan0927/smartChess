@@ -41,16 +41,17 @@
   - Electrical: `protocol/README.md` §4.2; main board v0.2 has GPIO 4 (confirm) and GPIO 8 (choose).
 - Character cards (I-Fan, 2026-12-31): read by the parents' phones (NFC, web page of the
   backend), not wired to the board. A separate reader may follow and use the same endpoint.
+- Firmware framework (2026-12-26, chosen by Claude, pending I-Fan's review): ESP-IDF v5.5 in C.
+  Maintained by Espressif, same code for C3 and S3, builds from the command line or Docker.
 
 ## Open
-- [ ] Firmware, second button: read GPIO 8, send `src:"choose"`, ignore both pressed together.
 - [ ] Firmware, lights: `trail`, `fx` `breathe` / `glow`, `anim` `ready` / `start` (protocol §5). Until then
   it shows the plain `leds`, which are enough to play.
 - [ ] Network delay. Every light after a lift comes from the backend: 80 ms debounce + one round trip.
   The backend itself needs 2–4 ms for it (measured locally, without Firestore); the round trip from
   the nephew's home is unknown. PR 8 already reuses the HTTPS connection. Proposed, in this order:
-  1. Firmware lights the lifted square softly in yellow at once, and dims the white square on a
-     press, until the response arrives. No protocol change.
+  1. Done 2027-01-01: firmware lights the lifted square softly in yellow at once, until the
+     response arrives (`protocol/README.md` §8). Still open: dim the white square on a press.
   2. If it still feels slow: the response at the start of a turn also carries the legal squares of
      every piece (`"legal":{"e2":["e3","e4"]}`, below 1 KB in normal positions), and the firmware lights them
      without asking. The backend's next response stays the authority.
@@ -58,7 +59,6 @@
      check the price first.
 - [ ] Firmware: dim the LEDs when nobody plays (proposed: dim after 5 min, off after 30 min, back at
   the first touch, the game stays). Do it when the main firmware drives the strip LEDs.
-- [ ] Firmware framework (Arduino / ESP-IDF / PlatformIO / other)
 - [ ] Offline engine + rules library on the ESP32
 - [ ] Deploy tooling (Cloud Run, Firestore store), Maia
 - [ ] Magnet, panel thickness, DRV5033 AJ vs FA (after testing the first sensor strip)
