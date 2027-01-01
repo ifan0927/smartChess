@@ -77,23 +77,45 @@ type job struct {
 type Thinker struct {
 	Set  Set
 	Wait time.Duration // how long one request waits before the board has to poll
+	Max  int           // searches running at the same time over all boards, at least 1
 
-	mu   sync.Mutex
-	jobs map[string]*job
+	mu    sync.Mutex
+	jobs  map[string]*job
+	once  sync.Once
+	slots chan struct{}
 }
+
+// acquire waits for one of the Max search slots. Give it back with release.
+func (t *Thinker) acquire(ctx context.Context) error {
+	t.once.Do(func() { t.slots = make(chan struct{}, max(t.Max, 1)) })
+	select {
+	case t.slots <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (t *Thinker) release() { <-t.slots }
 
 // Move returns the opponent's move, or ready=false while the search is still running.
 // key identifies the turn; asking again with the same key joins the running search.
+// When all search slots are taken it also returns ready=false: the board polls again, so
+// nothing queues up here.
 func (t *Thinker) Move(ctx context.Context, key, fen string, level int) (move string, ready bool, err error) {
-	j := t.start(key, fen, t.Set.Levels[min(max(level, 0), NumLevels-1)])
-	timer := time.NewTimer(t.Wait)
-	defer timer.Stop()
+	wait, cancel := context.WithTimeout(ctx, t.Wait)
+	defer cancel()
+	j := t.running(key)
+	if j == nil && t.acquire(wait) == nil {
+		j = t.start(key, fen, t.Set.Levels[min(max(level, 0), NumLevels-1)])
+	}
+	if j == nil {
+		return "", false, ctx.Err()
+	}
 	select {
 	case <-j.done:
-	case <-timer.C:
-		return "", false, nil
-	case <-ctx.Done():
-		return "", false, ctx.Err()
+	case <-wait.Done():
+		return "", false, ctx.Err() // nil when only the wait is over
 	}
 	t.mu.Lock()
 	delete(t.jobs, key)
@@ -105,13 +127,25 @@ func (t *Thinker) Move(ctx context.Context, key, fen string, level int) (move st
 func (t *Thinker) Hint(ctx context.Context, fen string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	if err := t.acquire(ctx); err != nil {
+		return "", err
+	}
+	defer t.release()
 	return t.Set.Hint.NextMove(ctx, fen)
 }
 
+func (t *Thinker) running(key string) *job {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.jobs[key]
+}
+
+// start runs a search in the slot that the caller has acquired.
 func (t *Thinker) start(key, fen string, o Opponent) *job {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if j, ok := t.jobs[key]; ok {
+	if j, ok := t.jobs[key]; ok { // somebody else was faster
+		t.release()
 		return j
 	}
 	if t.jobs == nil {
@@ -127,6 +161,7 @@ func (t *Thinker) start(key, fen string, o Opponent) *job {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), searchTimeout)
 		defer cancel()
+		defer t.release()
 		defer close(j.done)
 		j.move, j.err = o.NextMove(ctx, fen)
 	}()

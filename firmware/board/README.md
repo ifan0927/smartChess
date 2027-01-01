@@ -101,7 +101,7 @@ show             看盤面、亮燈的格子、連線狀態
 ## 正式後端
 
 ```
-backend https://<Cloud Run 網址> nephew-01 <token>
+backend https://chess.fanofcode.online nephew-01 <token>
 ```
 
 `http://` 只接受 `sim-` 開頭的棋盤，正式的 token 不會在沒加密的連線上傳送。

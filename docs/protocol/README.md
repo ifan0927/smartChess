@@ -35,7 +35,7 @@ Related files:
   X-Board-Id: nephew-01             # simulator boards use the "sim-" prefix
   Content-Type: application/json
   ```
-- v1 tokens are created by hand in Firestore (no registration flow).
+- v1 tokens are created by hand in the backend configuration (no registration flow).
 - The backend enables CORS for configured simulator origins.
 
 ## 3. Conventions
@@ -273,7 +273,7 @@ The board keeps its current LED frame and overlays a local status effect.
 | 409 | `stale_seq` | Send `/hello` again (resync) |
 | 409 | `need_hello` | Send `/hello` again |
 | 426 | `proto_unsupported` | Go offline, play `sys:need_adult` |
-| 5xx / timeout / network | – | Retry the same request (same `seq`) with backoff 1 s, 2 s, 4 s … max 8 s; local "connecting" effect |
+| 5xx (also when a board sends too many requests) / timeout / network | – | Retry the same request (same `seq`) with backoff 1 s, 2 s, 4 s … max 8 s; local "connecting" effect |
 
 ## 8. Firmware behaviour rules (the simulator must follow them too)
 

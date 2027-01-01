@@ -124,6 +124,10 @@ func (s *Server) renderCard(w http.ResponseWriter, status int, v cardView) {
 // fetch links for previews.
 func (s *Server) cardPage(w http.ResponseWriter, r *http.Request) {
 	c, ok := s.card(r)
+	if ok && !s.allowCard(c.Board) || !ok && !s.allowAnonymous() {
+		s.renderCard(w, http.StatusTooManyRequests, cardView{Text: "太多人在碰卡片了，等一下再試"})
+		return
+	}
 	if !ok {
 		s.renderCard(w, http.StatusNotFound, cardView{Text: "這張卡片不能用了"})
 		return
@@ -146,6 +150,10 @@ func (s *Server) useCard(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code}})
 	}
 	c, ok := s.card(r)
+	if ok && !s.allowCard(c.Board) || !ok && !s.allowAnonymous() {
+		fail(http.StatusTooManyRequests, "too_many")
+		return
+	}
 	if !ok {
 		fail(http.StatusNotFound, "unknown_card")
 		return

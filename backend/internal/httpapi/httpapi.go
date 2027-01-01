@@ -51,6 +51,7 @@ type Server struct {
 	Store   store.Store
 	Auth    Authenticator
 	Cards   Cards    // character cards, nil without any
+	Limits  *Limits  // request rate limits, nil = none
 	Origins []string // allowed CORS origins
 	// Dev adds GET /v1/debug/game and allows CORS from any localhost port.
 	Dev bool
@@ -117,7 +118,10 @@ func (s *Server) board(h handler) http.HandlerFunc {
 		token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		var body any
 		var err error
-		if !bearer || !boardRe.MatchString(board) || !s.Auth.Check(r.Context(), board, token) {
+		known := bearer && boardRe.MatchString(board) && s.Auth.Check(r.Context(), board, token)
+		if known && !s.allowBoard(board) || !known && !s.allowAnonymous() {
+			err = errTooMany()
+		} else if !known {
 			err = &protocol.Error{Status: http.StatusUnauthorized, Code: protocol.CodeUnauthorized, Message: "unknown board or token"}
 		} else {
 			body, err = h(w, r, board)
@@ -125,7 +129,7 @@ func (s *Server) board(h handler) http.HandlerFunc {
 		status := http.StatusOK
 		if err != nil {
 			pe := toProtocolError(err)
-			if pe.Status >= 500 {
+			if pe.Status >= 500 && pe.Message != tooMany { // the limiter logs those
 				slog.Error("request failed", "path", r.URL.Path, "board", board, "err", err)
 			}
 			status, body = pe.Status, pe

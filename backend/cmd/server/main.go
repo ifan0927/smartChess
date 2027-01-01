@@ -48,6 +48,7 @@ func run() error {
 	aiDelay := flag.Duration("ai-delay", 0, "minimum thinking time of the opponent, e.g. 3s, to try the waiting screens")
 	repo := flag.String("repo", "..", "repository root, for the simulator files (-dev only)")
 	hints := flag.Bool("hints", os.Getenv("HINTS") == "1", "a press without a move shows a suggestion")
+	maxSearches := flag.Int("max-searches", 1, "engine searches running at the same time over all boards")
 	newCards := flag.String("new-cards", "", "print a CARDS value with new random codes for this board, and exit")
 	flag.Parse()
 
@@ -97,12 +98,12 @@ func run() error {
 
 	api := &httpapi.Server{
 		Machine: &game.Machine{
-			Thinker: &engine.Thinker{Set: set, Wait: 450 * time.Millisecond},
+			Thinker: &engine.Thinker{Set: set, Wait: 450 * time.Millisecond, Max: *maxSearches},
 			PollMS:  500,
 			Help:    *hints,
 			Now:     time.Now,
 		},
-		Store: st, Auth: auth, Cards: cards, Dev: *dev,
+		Store: st, Auth: auth, Cards: cards, Limits: httpapi.DefaultLimits(), Dev: *dev,
 		Origins: strings.FieldsFunc(os.Getenv("CORS_ORIGINS"), func(r rune) bool { return r == ',' || r == ' ' }),
 	}
 	mux := http.NewServeMux()
@@ -112,10 +113,17 @@ func run() error {
 		slog.Info("simulator", "url", "http://"+*addr+"/simulator/")
 	}
 
-	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second}
+	srv := &http.Server{
+		Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+		// Longer than the 90 s after which cloudflared drops an idle connection. Otherwise it
+		// could send a request on a connection that is just being closed here.
+		IdleTimeout: 2 * time.Minute,
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	drained := make(chan struct{})
 	go func() {
+		defer close(drained)
 		<-ctx.Done()
 		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -125,8 +133,13 @@ func run() error {
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	<-drained // ListenAndServe returns before the last requests are done
 	return nil
 }
+
+// minToken is the shortest token accepted without -dev. The token is the only thing that
+// protects a board on the internet.
+const minToken = 24
 
 // authenticator parses BOARD_TOKENS ("board:token,board:token"). Without it only -dev
 // starts, so a deployment can't be left open by accident.
@@ -142,6 +155,9 @@ func authenticator(dev bool, spec string) (httpapi.Authenticator, error) {
 		board, token, ok := strings.Cut(strings.TrimSpace(p), ":")
 		if !ok || board == "" || token == "" {
 			return nil, fmt.Errorf("BOARD_TOKENS: entry %d is not board:token", i+1)
+		}
+		if !dev && len(token) < minToken {
+			return nil, fmt.Errorf("BOARD_TOKENS: the token of entry %d is shorter than %d characters (try: openssl rand -hex 24)", i+1, minToken)
 		}
 		tokens[board] = token
 	}

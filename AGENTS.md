@@ -3,7 +3,8 @@
 Guidance for AI agents working in this repo.
 
 ## Project
-Smart chessboard gift. Board = dumb I/O (ESP32-S3), logic = Go backend on Cloud Run + Firestore.
+Smart chessboard gift. Board = dumb I/O (ESP32-S3), logic = Go backend, hosted on the owner's k0s cluster
+(pending review, see `docs/deploy-k0s.md`).
 Design source of truth lives outside the repo (project plan); repo-level decisions go in `docs/decisions.md`.
 
 ## Rules
