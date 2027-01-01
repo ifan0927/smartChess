@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>棋盤設定</title>
+<!-- No manifest: the icon then opens exactly this address, code included. -->
+<link rel="apple-touch-icon" href="/p/icon.png">
+<link rel="icon" href="/p/icon.png">
+<meta name="apple-mobile-web-app-title" content="棋盤">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#eaf0eb">
+<style nonce="{{.Nonce}}">
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #eaf0eb; color: #16241e; font: 16px/1.5 system-ui, "PingFang TC", "Noto Sans TC", sans-serif;
+         -webkit-text-size-adjust: 100%; }
+  main { max-width: 480px; margin: auto; display: flex; flex-direction: column; gap: 8px;
+         padding: calc(20px + env(safe-area-inset-top)) 16px calc(20px + env(safe-area-inset-bottom)); }
+  h1 { margin: 0 2px; font-size: 30px; line-height: 1.25; }
+  h2 { margin: 4px 2px 0; font-size: 16px; font-weight: 600; color: #3f5047; }
+  p { margin: 0 2px; }
+  button { font: inherit; cursor: pointer; border: 0; touch-action: manipulation; }
+  button:focus-visible, input:focus-visible { outline: 3px solid #e0951f; outline-offset: 2px; }
+  .card { background: #fff; border-radius: 18px; padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .head { display: flex; align-items: center; gap: 12px; }
+  .head svg { flex: none; width: 44px; height: 44px; }
+  .head strong { display: block; font-size: 18px; line-height: 1.35; }
+  .grow { flex: 1; }
+  .soft { color: #55655d; font-size: 15px; }
+  .value { font-weight: 700; color: #1f5a46; }
+  .steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+  .steps button { height: 44px; border-radius: 10px; font-size: 17px; font-weight: 700; background: #e4ece6; color: #16241e; }
+  .steps button[aria-pressed=true] { background: #1f5a46; color: #fff; }
+  .slide { gap: 0; padding: 8px 14px 2px; }
+  .slide label { font-size: 18px; font-weight: 700; }
+  .slide input { flex: 1; min-width: 0; height: 44px; margin: 0; accent-color: #1f5a46; }
+  #status { display: flex; align-items: center; gap: 10px; min-height: 48px; margin: 0 2px; }
+  #status i { flex: none; width: 12px; height: 12px; border-radius: 50%; background: #7b8a83; }
+  #status.ok i { background: #2f9e6b; } #status.wait i { background: #e0951f; } #status.bad i { background: #c2412d; }
+  #retry { flex: none; min-height: 44px; padding: 0 14px; border-radius: 12px; background: #1f5a46; color: #fff; font-weight: 700; }
+  #add { margin-top: 24px; min-height: 48px; border-radius: 14px; background: #1f5a46; color: #fff; font-size: 18px; font-weight: 700; }
+  .link { min-height: 44px; padding: 0 2px; background: none; color: #1f5a46; font-weight: 600; text-align: left; }
+  #welcome { gap: 16px; }
+  #welcome > img { width: 76px; height: 76px; border-radius: 17px; }
+  ol { margin: 0; padding: 18px 16px; list-style: none; counter-reset: n; background: #fff; border-radius: 18px;
+       display: flex; flex-direction: column; gap: 16px; }
+  li { counter-increment: n; position: relative; padding-left: 48px; min-height: 34px; }
+  li::before { content: counter(n); position: absolute; left: 0; top: 0; width: 34px; height: 34px; border-radius: 50%;
+               background: #1f5a46; color: #fff; display: grid; place-items: center; font-weight: 700; }
+  li strong { display: block; font-size: 18px; }
+  fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: contents; }
+  fieldset:disabled .card { opacity: .5; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+{{if .Problem}}
+<main>
+  <h1>{{.Problem}}</h1>
+  <p>請再用手機碰一次家長卡。還是打不開的話，請跟做棋盤的人拿新的卡片。</p>
+</main>
+{{else}}
+<main id="welcome" hidden>
+  <img src="/p/icon.png" alt="">
+  <h1>把棋盤設定<br>放到主畫面</h1>
+  <p>之後點圖示就能打開，不用再拿卡片。</p>
+  <ol id="ios" hidden>
+    <li><strong>點 Safari 的「分享」</strong><span class="soft">有些手機要先點網址旁的選單</span></li>
+    <li><strong>選「加入主畫面」</strong><span class="soft">往下捲一點就看得到</span></li>
+    <li><strong>點「加入」</strong><span class="soft">「打開為網頁 App」要開著</span></li>
+  </ol>
+  <ol id="other" hidden>
+    <li><strong>打開瀏覽器的選單</strong><span class="soft">通常是右上角的三個點</span></li>
+    <li><strong>選「加到主畫面」</strong></li>
+  </ol>
+  <p class="soft">卡片和連結請爸媽自己留著，拿到的人都能改。</p>
+  <button id="add" type="button">先看設定</button>
+</main>
+<main id="settings">
+  <h1>棋盤設定</h1>
+  <div id="status" role="status"><i></i><span class="grow">讀取中…</span><button id="retry" type="button" hidden>再試一次</button></div>
+  <fieldset id="controls" disabled>
+    <h2>對手強度</h2>
+    <div class="card" data-who="beginner">
+      <div class="head">
+        <svg aria-hidden="true" viewBox="0 0 48 48"><rect width="48" height="48" rx="14" fill="#fbeec4"/><circle cx="24" cy="25" r="13" fill="#f2c230"/><path d="M24 12c-1-3 1-5 3-5 0 2-1 3-3 5z" fill="#d99a12"/><circle cx="19" cy="23" r="1.9" fill="#16241e"/><circle cx="29" cy="23" r="1.9" fill="#16241e"/><path d="M21 27h6l-3 4z" fill="#d9661f"/></svg>
+        <div class="grow"><strong>新手</strong><span class="soft">剛學會規則</span></div><span class="value"></span>
+      </div>
+      <div class="steps" role="group" aria-label="新手的強度"></div>
+    </div>
+    <div class="card" data-who="easy">
+      <div class="head">
+        <svg aria-hidden="true" viewBox="0 0 48 48"><rect width="48" height="48" rx="14" fill="#dcebd9"/><circle cx="38" cy="25" r="5.5" fill="#6f9f63"/><circle cx="39.6" cy="23.6" r="1.2" fill="#16241e"/><rect x="12" y="30" width="7" height="8" rx="3" fill="#6f9f63"/><rect x="26" y="30" width="7" height="8" rx="3" fill="#6f9f63"/><path d="M7 32a15.5 17 0 0 1 31 0z" fill="#2f6b4f"/><path d="M16 31l3-8h7l3 8M19 23l-3-4M26 23l3-4" fill="none" stroke="#a9cfa0" stroke-width="1.8"/></svg>
+        <div class="grow"><strong>簡單</strong><span class="soft">會一點</span></div><span class="value"></span>
+      </div>
+      <div class="steps" role="group" aria-label="簡單的強度"></div>
+    </div>
+    <div class="card" data-who="strong">
+      <div class="head">
+        <svg aria-hidden="true" viewBox="0 0 48 48"><rect width="48" height="48" rx="14" fill="#dfe3f3"/><path d="M12 11l7 4h10l7-4v17a12 12 0 0 1-24 0z" fill="#3f4f86"/><circle cx="19" cy="22" r="5.5" fill="#fff"/><circle cx="29" cy="22" r="5.5" fill="#fff"/><circle cx="19.6" cy="22.4" r="2.3" fill="#16241e"/><circle cx="28.4" cy="22.4" r="2.3" fill="#16241e"/><path d="M24 25l2.6 4h-5.2z" fill="#e0951f"/></svg>
+        <div class="grow"><strong>厲害</strong><span class="soft">常常下棋</span></div><span class="value"></span>
+      </div>
+      <div class="steps" role="group" aria-label="厲害的強度"></div>
+    </div>
+    <h2>棋盤</h2>
+    <div class="card slide">
+      <div class="head"><label class="grow" for="volume">聲音</label><span class="value"></span></div>
+      <div class="head soft"><span>靜音</span><input id="volume" type="range" min="0" max="5" step="1"><span>大聲</span></div>
+    </div>
+    <div class="card slide">
+      <div class="head"><label class="grow" for="brightness">燈光亮度</label><span class="value"></span></div>
+      <div class="head soft"><span>暗</span><input id="brightness" type="range" min="1" max="5" step="1"><span>亮</span></div>
+    </div>
+  </fieldset>
+  <p class="soft">要換對手，請用手機碰角色卡。</p>
+  <button id="how" class="link" type="button" hidden>把這一頁放到主畫面</button>
+</main>
+<script nonce="{{.Nonce}}">
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const url = location.pathname.replace(/\/$/, '') + '/state';
+  const NAMES = ['最簡單', '簡單一點', '中間', '難一點', '最難'];
+
+  // ------------------------------------------------------------ home screen
+  const installed = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  const iOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  const seen = { get: () => { try { return localStorage.seen; } catch { return 1; } },
+                 set: () => { try { localStorage.seen = 1; } catch { /* private mode */ } } };
+  const welcome = (on) => { $('welcome').hidden = !on; $('settings').hidden = on; scrollTo(0, 0); };
+  $(iOS ? 'ios' : 'other').hidden = false;
+  $('how').hidden = !!installed;
+  $('how').onclick = () => welcome(true);
+  $('add').onclick = () => { seen.set(); welcome(false); };
+  if (!installed && !seen.get()) welcome(true);
+
+  // ------------------------------------------------------------ state
+  let server = null;   // the last answer
+  let patch = null;    // changes that are not sent yet
+  let sending = false;
+  let note = null;     // what the last change does: 'board' or 'steps'
+  let noteUntil = 0;
+  let failed = '';
+  let failedUntil = 0; // a change that was lost stays on the screen long enough to read it
+
+  const ago = (s) => s < 90 ? '1 分鐘' : s < 5400 ? `${Math.round(s / 60)} 分鐘` : s < 129600 ? `${Math.round(s / 3600)} 小時` : `${Math.round(s / 86400)} 天`;
+
+  function status() {
+    if (failed) return ['bad', failed];
+    if (!server) return ['', '讀取中…'];
+    if (sending || patch) return ['wait', '儲存中…'];
+    if (note === 'board' && server.unsent) {
+      return ['wait', { open: '存好了，棋盤馬上換過來', playing: '存好了。拿起棋子或按按鈕，棋盤就會換過來' }[server.board]
+        || '存好了，下次用棋盤時就會換過來'];
+    }
+    if (note === 'board') return ['ok', '棋盤已經換過來了'];
+    if (note === 'steps') return ['ok', server.steps_apply === 'now' ? '存好了，這一盤就換強度' : '存好了，下一盤開始換強度'];
+    return {
+      new: ['', '棋盤還沒有連上過'],
+      open: ['ok', '棋盤開著，沒有在下棋'],
+      playing: ['ok', server.seen_seconds < 60 ? '正在下棋' : `正在下棋，${ago(server.seen_seconds)}前動過`],
+      quiet: ['', `棋盤 ${ago(server.seen_seconds)}沒有動靜，可能沒開`],
+    }[server.board];
+  }
+
+  function render() {
+    const [kind, text] = status();
+    $('status').className = kind;
+    const label = $('status').querySelector('span');
+    if (label.textContent !== text) label.textContent = text; // screen readers repeat every change
+    $('retry').hidden = !failed;
+    $('controls').disabled = !server;
+    if (!server) return;
+    const v = { ...server, ...patch, steps: { ...server.steps, ...patch?.steps } };
+    for (const card of document.querySelectorAll('[data-who]')) {
+      const step = v.steps[card.dataset.who];
+      card.querySelector('.value').textContent = NAMES[step - 1];
+      card.querySelectorAll('.steps button').forEach((b, i) => b.setAttribute('aria-pressed', i + 1 === step));
+    }
+    for (const [id, unit] of [['volume', 2], ['brightness', 20]]) {
+      if (!dragging[id]) $(id).value = Math.round(v[id] / unit);
+      show(id);
+    }
+  }
+
+  function show(id) {
+    const n = Number($(id).value);
+    const text = id === 'volume' && !n ? '靜音' : `${n} / 5`;
+    $(id).closest('.card').querySelector('.value').textContent = text;
+    $(id).setAttribute('aria-valuetext', text);
+  }
+
+  // ------------------------------------------------------------ requests
+  let round = 0; // an answer older than a change must not undo it on the screen
+
+  async function call(body) {
+    const r = await fetch(url, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (r.status === 404) { location.reload(); return new Promise(() => {}); } // shows what to do
+    if (!r.ok) throw new Error(r.status);
+    return r.json();
+  }
+
+  async function load() {
+    const mine = round;
+    try {
+      const v = await call();
+      if (mine !== round) return;
+      if (server?.unsent && !v.unsent && note === 'board') noteUntil = Date.now() + 6000;
+      server = v;
+      if (Date.now() > failedUntil) failed = '';
+      if (note && Date.now() > noteUntil && !(note === 'board' && v.unsent)) note = null;
+    } catch {
+      if (mine !== round) return;
+      if (!failed) failed = '連不上，看一下手機有沒有網路';
+    }
+    render();
+  }
+
+  function change(p, kind) {
+    round++;
+    patch = { ...patch, ...p, ...(p.steps && { steps: { ...patch?.steps, ...p.steps } }) };
+    note = kind;
+    noteUntil = Date.now() + 6000;
+    failed = '';
+    render();
+    send();
+  }
+
+  async function send() {
+    if (sending) return; // the loop below picks it up
+    sending = true;
+    while (patch) {
+      const p = patch;
+      try {
+        const v = await call(p);
+        server = v;
+        if (patch === p) patch = null;
+      } catch {
+        patch = null; // back to what the board really has
+        note = null;
+        failedUntil = Date.now() + 8000;
+        failed = '剛剛的沒有存到，看一下手機有沒有網路';
+      }
+    }
+    sending = false;
+    round++;
+    render();
+  }
+
+  // ------------------------------------------------------------ controls
+  for (const card of document.querySelectorAll('[data-who]')) {
+    NAMES.forEach((name, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = i + 1;
+      b.setAttribute('aria-label', `${i + 1}，${name}`);
+      b.onclick = () => change({ steps: { [card.dataset.who]: i + 1 } }, 'steps');
+      card.querySelector('.steps').append(b);
+    });
+  }
+  const dragging = {};
+  for (const [id, unit] of [['volume', 2], ['brightness', 20]]) {
+    $(id).oninput = () => { dragging[id] = true; show(id); };
+    $(id).onchange = () => { dragging[id] = false; change({ [id]: $(id).value * unit }, 'board'); };
+  }
+  $('retry').onclick = () => { failed = ''; failedUntil = 0; render(); load(); };
+
+  const visible = () => document.visibilityState === 'visible';
+  document.addEventListener('visibilitychange', () => { if (visible()) load(); });
+  setInterval(() => { if (visible() && !sending) load(); }, 3000);
+  load();
+})();
+</script>
+{{end}}
+</body>
+</html>

@@ -27,7 +27,7 @@ type Machine struct {
 	// do less, not more.
 	Help bool
 	Now  func() time.Time
-	// Steps are how well the characters play in new games.
+	// Steps are how well the characters play in new games, unless State.Steps says otherwise.
 	Steps Steps
 }
 
@@ -82,6 +82,7 @@ func (m *Machine) Hello(ctx context.Context, s *State, r *protocol.HelloRequest)
 		ses.Absorbed, ses.SkipTo = 0, 0
 	}
 	ses.BootID, ses.LastSeq, ses.LastResp = r.BootID, 0, nil
+	ses.SeenAt = m.Now()
 
 	t, err := m.newTurn(ctx, s, *r.Occ)
 	if err != nil {
@@ -112,6 +113,7 @@ func (m *Machine) Report(ctx context.Context, s *State, r *protocol.ReportReques
 	case r.Seq <= ses.LastSeq:
 		return nil, &protocol.Error{Status: 409, Code: protocol.CodeStaleSeq, Message: fmt.Sprintf("seq %d, last seen %d", r.Seq, ses.LastSeq)}
 	}
+	ses.SeenAt = m.Now()
 	t, err := m.newTurn(ctx, s, *r.Occ)
 	if err != nil {
 		return nil, err
@@ -223,9 +225,9 @@ func (t *turn) finish(sent []protocol.Event) *protocol.Response {
 	for _, k := range t.sounds {
 		r.Voice = append(r.Voice, protocol.Clip{Sys: k})
 	}
-	if t.settings {
+	if t.settings || t.Unsent {
 		s := t.Settings
-		r.Settings = &s
+		r.Settings, t.Unsent = &s, false
 	}
 	return r
 }
@@ -391,7 +393,7 @@ func (t *turn) meetOpponent() bool {
 	// The first move of the computer before is on show, but nobody made it.
 	again := len(t.Game.Moves) > 0 && (t.Game.Mode != o.mode || t.Game.Level != o.level)
 	if len(t.Game.Moves) == 0 || again {
-		t.Game.Strength = t.m.Steps.strength(o.level)
+		t.Game.Strength = t.m.StepsOf(t.State).strength(o.level)
 	}
 	t.Game.Mode, t.Game.Level = o.mode, o.level
 	t.Game.Side = t.side()

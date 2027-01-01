@@ -15,7 +15,7 @@ import (
 //
 // Requests without valid credentials share one bucket of their own, so a flood of them
 // can't slow down a real board. Limiting by address is left to Cloudflare.
-type Limits struct{ board, card, anonymous *limiter }
+type Limits struct{ board, card, settings, anonymous *limiter }
 
 // DefaultLimits is far above what a board needs: it has one request in flight, polls every
 // 500 ms and merges the changes that happen meanwhile.
@@ -23,13 +23,17 @@ func DefaultLimits() *Limits {
 	return &Limits{
 		board:     newLimiter("board", 10, 50),
 		card:      newLimiter("card", 1, 10),
+		settings:  newLimiter("settings", 5, 30), // several phones, each asks every 3 s
 		anonymous: newLimiter("anonymous", 20, 40),
 	}
 }
 
 func (s *Server) allowBoard(board string) bool { return s.Limits == nil || s.Limits.board.allow(board) }
 func (s *Server) allowCard(board string) bool  { return s.Limits == nil || s.Limits.card.allow(board) }
-func (s *Server) allowAnonymous() bool         { return s.Limits == nil || s.Limits.anonymous.allow("") }
+func (s *Server) allowSettings(board string) bool {
+	return s.Limits == nil || s.Limits.settings.allow(board)
+}
+func (s *Server) allowAnonymous() bool { return s.Limits == nil || s.Limits.anonymous.allow("") }
 
 const tooMany = "too many requests, retry later"
 
