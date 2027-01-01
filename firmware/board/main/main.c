@@ -48,42 +48,60 @@ static void on_result(int status, const char *body, size_t len)
     post((message_t){.type = MSG_RESULT, .status = status, .body = body, .len = len});
 }
 
-static void print_leds(void)
+// Indexed by board_fx_t: solid, blink, breathe, glow
+static const char *const fx_marks[] = {"", "*", "~", "+"};
+
+static void print_lights(int64_t now)
 {
-    static const char *const anims[] = {"", " anim=thinking", " anim=celebrate"};
-    printf("state=%s%s leds=", board.view.state, anims[board.view.anim]);
+    static const char *const anims[] = {"", "thinking", "ready", "start", "celebrate"};
+    char name[3];
+    printf("state=%s leds=", board.view.state);
     const char *sep = "";
     for (int sq = 0; sq < 64; sq++) {
-        const board_led_t *led = &board.view.leds[sq];
-        if (led->on) {
-            char name[3];
+        board_led_t led = board_link_led(&board, sq);
+        if (led.on) {
             board_square_name(sq, name);
-            printf("%s%s#%02X%02X%02X%s", sep, name, led->r, led->g, led->b, led->blink ? "*" : "");
+            printf("%s%s#%02X%02X%02X%s", sep, name, led.r, led.g, led.b, fx_marks[led.fx]);
             sep = ",";
         }
+    }
+    board_anim_t anim = board_link_anim(&board, now);
+    if (anim != BOARD_ANIM_NONE) {
+        printf(" anim=%s", anims[anim]);
+    }
+    const board_trail_t *trail = board_link_trail(&board, now);
+    for (int i = 0; trail && i < trail->len; i++) {
+        board_square_name(trail->path[i], name);
+        printf("%s%s", i ? ">" : " trail=", name);
     }
     printf("\n");
 }
 
 static void show(void)
 {
-    printf("\n     o = piece, [ ] = lit square (* = blinking)\n");
+    int64_t now = now_ms();
+    printf("\n     o = piece, [ ] = lit square (* blinks, ~ breathes, + glows now and then)\n");
     for (int rank = 7; rank >= 0; rank--) {
         printf("  %d ", rank + 1);
         for (int file = 0; file < 8; file++) {
             int sq = rank * 8 + file;
-            const board_led_t *led = &board.view.leds[sq];
+            board_led_t led = board_link_led(&board, sq);
             char piece = board.occ >> sq & 1 ? 'o' : '.';
-            printf(led->on ? led->blink ? "[%c*" : "[%c]" : " %c ", piece);
+            if (led.on) {
+                printf("[%c%s", piece, led.fx == BOARD_FX_SOLID ? "]" : fx_marks[led.fx]);
+            } else {
+                printf(" %c ", piece);
+            }
         }
         printf("\n");
     }
     printf("     a  b  c  d  e  f  g  h\n");
-    print_leds();
-    printf("connection=%s network=%s\n", configured ? board_effect_name(board_link_effect(&board, now_ms())) : "not set up",
+    print_lights(now);
+    printf("connection=%s network=%s\n", configured ? board_effect_name(board_link_effect(&board, now)) : "not set up",
            net_is_up() ? "up" : "down");
     if (board.view.game.active) {
-        printf("game=%s level=%d side=%c fen=%s\n", board.view.game.mode, board.view.game.level, board.view.game.side, board.view.game.fen);
+        printf("game=%s level=%d side=%c%s fen=%s\n", board.view.game.mode, board.view.game.level, board.view.game.side,
+               board.view.game.flip ? " (white on the far side)" : "", board.view.game.fen);
     }
 }
 
@@ -96,7 +114,7 @@ static void render(int64_t now)
 
     if (v->rev != rev) {
         rev = v->rev;
-        print_leds();
+        print_lights(now);
     }
     if (v->voice_rev != voice_rev) {
         voice_rev = v->voice_rev;
@@ -118,11 +136,25 @@ static void render(int64_t now)
     status_led_show(configured, e, now);
 }
 
+static void set_occ(uint64_t occ, int64_t now)
+{
+    uint64_t lifted = board.occ & ~occ;
+    board_link_set_occ(&board, occ, now);
+    for (int sq = 0; sq < 64; sq++) {
+        if (lifted >> sq & 1 && board.lift_id[sq]) {
+            char name[3];
+            board_square_name(sq, name);
+            board_led_t led = board_link_led(&board, sq);
+            printf("local=%s#%02X%02X%02X\n", name, led.r, led.g, led.b);
+        }
+    }
+}
+
 static void handle(const message_t *m, int64_t now)
 {
     switch (m->type) {
     case MSG_OCC:
-        board_link_set_occ(&board, m->occ, now);
+        set_occ(m->occ, now);
         break;
     case MSG_INPUT:
         board_link_input(&board, m->input);
@@ -139,27 +171,47 @@ static void handle(const message_t *m, int64_t now)
     }
 }
 
+static bool is_pressed(int gpio) { return gpio >= 0 && gpio_get_level(gpio) == 0; }
+
+static void on_button(button_event_t event, const char *name, board_input_t press, board_input_t held)
+{
+    if (event != BUTTON_NONE) {
+        printf("button %s%s\n", name, event == BUTTON_LONG ? " (held)" : "");
+        board_link_input(&board, event == BUTTON_LONG ? held : press);
+    }
+}
+
 static void board_task(void *arg)
 {
-    button_t button = {0};
+    button_pair_t buttons = {0};
     for (;;) {
         message_t m;
         if (xQueueReceive(messages, &m, pdMS_TO_TICKS(10))) {
             handle(&m, now_ms());
         }
         int64_t now = now_ms();
-        if (CONFIG_BOARD_BUTTON_GPIO >= 0) {
-            button_event_t e = button_update(&button, gpio_get_level(CONFIG_BOARD_BUTTON_GPIO) == 0, now);
-            if (e != BUTTON_NONE) {
-                printf("button %s\n", e == BUTTON_LONG ? "long" : "press");
-                board_link_input(&board, e == BUTTON_LONG ? BOARD_INPUT_LONG : BOARD_INPUT_PRESS);
-            }
-        }
+        button_event_t confirm, choose;
+        button_pair_update(&buttons, is_pressed(CONFIG_BOARD_CONFIRM_GPIO), is_pressed(CONFIG_BOARD_CHOOSE_GPIO), now,
+                           &confirm, &choose);
+        on_button(confirm, "confirm", BOARD_INPUT_CONFIRM, BOARD_INPUT_CONFIRM_LONG);
+        on_button(choose, "choose", BOARD_INPUT_CHOOSE, BOARD_INPUT_CHOOSE_LONG);
         board_request_t request;
         if (configured && board_link_poll(&board, now, &request)) {
             backend_send(&request);
         }
         render(now);
+    }
+}
+
+static void button_init(int gpio)
+{
+    if (gpio >= 0) {
+        const gpio_config_t config = {
+            .pin_bit_mask = 1ULL << (gpio & 63),
+            .mode = GPIO_MODE_INPUT,
+            .pull_up_en = GPIO_PULLUP_ENABLE,
+        };
+        ESP_ERROR_CHECK(gpio_config(&config));
     }
 }
 
@@ -169,14 +221,8 @@ void app_main(void)
     messages = xQueueCreate(16, sizeof(message_t));
     ESP_ERROR_CHECK(messages ? ESP_OK : ESP_ERR_NO_MEM);
 
-    if (CONFIG_BOARD_BUTTON_GPIO >= 0) {
-        const gpio_config_t button = {
-            .pin_bit_mask = 1ULL << (CONFIG_BOARD_BUTTON_GPIO & 63),
-            .mode = GPIO_MODE_INPUT,
-            .pull_up_en = GPIO_PULLUP_ENABLE,
-        };
-        ESP_ERROR_CHECK(gpio_config(&button));
-    }
+    button_init(CONFIG_BOARD_CONFIRM_GPIO);
+    button_init(CONFIG_BOARD_CHOOSE_GPIO);
     status_led_init(CONFIG_BOARD_STATUS_LED_GPIO);
 
     ESP_ERROR_CHECK(net_start(on_network_up)); // also turns on the radio, the source of esp_random()

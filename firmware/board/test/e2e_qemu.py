@@ -142,7 +142,8 @@ def step(text):
 
 def play_opponent_move(board):
     """Moves the piece the backend shows: solid = from, blinking = to."""
-    board.wait("state=await_opponent_sync", 20)
+    line = board.wait("state=await_opponent_sync", 20)
+    assert "trail=" in line, line
     source = [sq for sq, c in board.leds.items() if not c.endswith("*")]
     target = [sq for sq, c in board.leds.items() if c.endswith("*")]
     assert len(source) == len(target) == 1, board.leds
@@ -160,27 +161,32 @@ def test(board, proxy):
     board.wait("saved")
     board.send("restart")
     board.wait("network up")
-    board.wait("state=menu")
+    board.wait("state=setup")
     board.wait("voice=hello")
     hello = json.loads(proxy.requests[0][1])
-    assert hello["reason"] == "boot" and hello["fw"] == "0.1.0" and hello["occ"] == "0x" + "0" * 16, hello
+    assert hello["reason"] == "boot" and hello["fw"] == "0.2.0" and hello["occ"] == "0x" + "0" * 16, hello
 
-    step("menus, setup, first move")
-    for _ in range(6):
-        if board.state == "setup":
-            break
-        board.send("press")
-        board.wait("state=")
-    assert board.state == "setup"
+    step("set up, choose the side with the black button, start, first move")
     board.send("setup")
-    board.wait("state=setup")
-    board.drain()
+    board.wait("state=choose_side.*anim=ready")
+    assert board.leds.get("a1") == "#FFFFFF" and "a8" not in board.leds, board.leds
+    board.send("choose")
+    board.wait("state=choose_side")
+    assert board.leds.get("a8") == "#FFFFFF" and "a1" not in board.leds, board.leds
+    assert proxy.reports()[-1]["input"] == {"src": "choose", "event": "press"}
+    board.send("choose")
+    board.wait("state=choose_side")
+    assert "a1" in board.leds, board.leds
     board.send("press")
+    board.wait("state=await_player.*anim=start")
+    assert board.leds["e2"] == "#FFBE00+", board.leds
+    board.send("lift e2")
+    board.wait("local=e2#664C00")  # before the backend has answered
     board.wait("state=await_player")
-    board.send("move e2 e4")
+    assert board.leds.get("e4") == "#00FF00" and "e2" not in board.leds, board.leds
+    board.send("place e4")
     board.wait("state=await_player")
-    board.drain()
-    time.sleep(0.5)
+    assert board.leds == {"e4": "#FFFFFF~"}, board.leds
     board.send("press")
     play_opponent_move(board)
 
@@ -238,10 +244,11 @@ def test(board, proxy):
     fen = board.wait("game=")
     assert re.search(r"fen=\S+ w \S+ \S+ \d+ 5$", fen), fen  # 4 moves each, none lost or doubled
 
-    step("restart during a game: resume prompt")
+    step("restart during a game: a new game")
     board.send("restart")
     board.wait("network up")
-    board.wait("voice=hello,resume_ask")
+    board.wait("state=setup")
+    assert proxy.requests[-1][0] == "/v1/hello"
 
 
 def main():

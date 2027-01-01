@@ -1,6 +1,6 @@
 # backend
 
-棋盤的 Go 後端：棋規、盤面追蹤、選單、AI 對手、LED 畫面。協定見 [`docs/protocol/`](../docs/protocol/README.md)。
+棋盤的 Go 後端：棋規、盤面追蹤、AI 對手、角色卡、LED 畫面。協定見 [`docs/protocol/`](../docs/protocol/README.md)。
 
 ## 在本機玩
 
@@ -13,18 +13,36 @@ go run ./cmd/server -dev
 ```
 
 `-dev` 會一起提供模擬棋盤，並接受 `sim-` 開頭的棋盤用 token `dev` 連線；預設只聽 localhost。
-對局存在 `backend/.data/`，重開後端也能接續。
+棋盤狀態存在 `backend/.data/`，重開後端也能接續；重開「棋盤」則一律是新的一盤。
 
 想要比較強的對手就裝 Stockfish（`brew install stockfish`），後端啟動時會自動找到；沒有的話用內建的小引擎。
 
 | 參數 / 環境變數 | 說明 |
 |---|---|
 | `-engine` / `ENGINE` | `auto`（預設）、`builtin`，或 Stockfish 的路徑 |
+| `-hints` / `HINTS=1` | 沒動棋子時按一下會提示該走哪一步（預設關閉） |
 | `-ai-delay 3s` | 讓電腦至少想這麼久，用來試「思考中」的畫面 |
 | `-data` / `DATA_DIR` | 存檔目錄，`memory` = 不存檔 |
 | `-addr` / `PORT` | 監聽位址 |
 | `BOARD_TOKENS` | `棋盤id:token,棋盤id:token`。沒有 `-dev` 時必填 |
+| `CARDS` | 角色卡：`code:棋盤id:對手,…`，對手是 `easy`、`strong`、`family`。見下面 |
 | `CORS_ORIGINS` | 允許的模擬器來源，逗號分隔（`-dev` 時 localhost 都可以） |
+
+## 角色卡
+
+每張 NFC 卡（或 QR code）存一個網址 `https://<後端>/c/<code>`。手機一碰就打開網頁，網頁通知後端換對手。
+
+```bash
+go run ./cmd/server -new-cards nephew-01
+# 印出 CARDS 的內容，三張卡各一個隨機 code。放進環境變數（這是秘密，不要 commit），
+# 再把 https://<後端>/c/<code> 寫進卡片。
+```
+
+- 還沒走第一步：棋盤最慢 2 秒內換好並說出名字。已經開始下：下一盤才換。
+- 卡片只換對手。下白棋還是黑棋，擺好後在棋盤上用按鈕選。
+- code 只能換那塊棋盤的對手和哪一邊，看不到棋局。外流或卡片不見了，從 `CARDS` 拿掉就失效。
+- 開網頁（GET）不會改變任何東西，要網頁裡的程式送 POST 才算，所以通訊軟體的預覽不會換到對手。
+- `-dev` 而且沒設 `CARDS` 時，`/c/dev.easy.sim-xxxxxx` 這種網址可以給模擬棋盤用。
 
 ## 結構
 
@@ -32,10 +50,10 @@ go run ./cmd/server -dev
 cmd/server          啟動、設定、-dev 時提供模擬器檔案
 internal/protocol   協定的型別與檢查
 internal/rules      棋規（包一層 notnil/chess）：合法棋步、盤面 bitmap、終局判斷
-internal/game       狀態機：選單、擺棋、判斷棋步、同步、悔棋、LED。沒有 I/O
+internal/game       狀態機：擺棋、判斷棋步、同步、幫忙、悔棋、LED。沒有 I/O
 internal/engine     對手：Stockfish（UCI）、內建引擎、背景思考
 internal/store      儲存介面：記憶體、檔案（之後加 Firestore）
-internal/httpapi    /v1 端點、驗證、CORS
+internal/httpapi    /v1 端點、角色卡網頁、驗證、CORS
 ```
 
 每個請求都是「讀狀態 → 處理 → 存狀態」，記憶體裡只有正在跑的引擎搜尋，instance 被回收也能接續。
@@ -44,15 +62,21 @@ internal/httpapi    /v1 端點、驗證、CORS
 ## 規則重點
 
 - **只看得到有沒有棋子**：玩家按確認時，找出走完後 `occ` 相同的合法棋步；吃子另外要求 events 裡「拿起自己的棋子之後，目標格又放下」。
-- **悔棋**：對電腦時退到玩家的上一步，逐步亮燈引導擺回去；雙人時退一步。
+- **沒有選單**：32 顆擺好就選邊，按白鍵開始；擺回開局位置 = 新的一盤。
+- **兩顆按鈕**：白鍵 `clock` = 確認，黑鍵 `choose` = 換邊或再看一次，不會改變棋局。各種情況見協定 §4.2。長按跟短按一樣。「幫忙」預設關閉，`-hints` 可以打開。
+- **黑棋在前面**：`State.Flip`。`internal/game` 收到格子時轉 180°，送出時再轉回去，中間的棋規都用正常座標。
+- **悔棋**：棋子放回上一步之前的位置就收回，不用按。換回來的每一格都要有放下的紀錄；如果剛好也是合法棋步，當成走棋。
+- **收棋或打翻**：對局中三顆以上離開位置，燈改成教人擺開局；按一下改成教人擺回原本那盤。擺好哪一個就照哪一個繼續。
+- **順手多按一下**：盤面自己往下走之後 3 秒內的第一次按，不會當成幫忙（只在 `-hints` 時有差）。
 - **和棋**：逼和、子力不足、同一局面三次、五十步，都自動結束。
 - **升變**一律升后。
+
+內建引擎的「厲害」常常走一樣的開局，正式部署的映像檔要裝 Stockfish；本機用 `brew install stockfish`。
 
 | 難度 | Stockfish | 內建引擎 |
 |---|---|---|
 | 簡單 | Skill 0、深度 1 | 深度 1，評分加很大的亂數 |
-| 普通 | Skill 4、深度 5 | 深度 2，加一點亂數 |
-| 困難 | Skill 12、300 ms | 深度 4（最多 2 秒） |
+| 厲害 | Skill 12、300 ms | 深度 4（最多 2 秒） |
 
 強度是先猜的，等實際下過再調（`internal/engine/stockfish.go`、`builtin.go`）。
 
@@ -63,7 +87,7 @@ go test ./...
 ```
 
 `internal/httpapi` 的測試用一塊「有真棋子」的模擬棋盤走 HTTP，每筆訊息都用協定的 JSON Schema 驗證，
-並檢查實體棋子和後端棋局一致；另外有 40 盤隨機對局，中間穿插走錯、悔棋、重開機和重新連線。
+並檢查實體棋子和後端棋局一致；另外有 40 盤隨機對局，中間穿插走錯、悔棋和重新連線。
 
 ## 還沒做
 

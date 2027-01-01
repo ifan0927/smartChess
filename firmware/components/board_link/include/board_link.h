@@ -25,8 +25,10 @@
 #define BOARD_LINK_REQUEST_SIZE 6144
 
 typedef enum {
-    BOARD_INPUT_PRESS,          // confirm button, short press
-    BOARD_INPUT_LONG,           // confirm button, held
+    BOARD_INPUT_CONFIRM,        // white button
+    BOARD_INPUT_CONFIRM_LONG,   // held for a second
+    BOARD_INPUT_CHOOSE,         // black button
+    BOARD_INPUT_CHOOSE_LONG,
 } board_input_t;
 
 // Local status, shown on top of the backend's LED frame.
@@ -39,12 +41,24 @@ typedef enum {
     BOARD_EFFECT_ERROR,         // token or protocol version refused: needs an adult
 } board_effect_t;
 
-typedef enum { BOARD_ANIM_NONE, BOARD_ANIM_THINKING, BOARD_ANIM_CELEBRATE } board_anim_t;
+// THINKING loops, the others play once.
+typedef enum { BOARD_ANIM_NONE, BOARD_ANIM_THINKING, BOARD_ANIM_READY, BOARD_ANIM_START, BOARD_ANIM_CELEBRATE } board_anim_t;
+
+typedef enum { BOARD_FX_SOLID, BOARD_FX_BLINK, BOARD_FX_BREATHE, BOARD_FX_GLOW } board_fx_t;
 
 typedef struct {
-    bool on, blink;
+    bool on;
+    board_fx_t fx;
     uint8_t r, g, b;
 } board_led_t;
+
+// A light that runs along the path, on top of the LEDs.
+typedef struct {
+    int len;                    // 0 = no trail
+    uint8_t path[8];
+    uint8_t r, g, b;
+    int times;                  // 0 = for as long as the screen is shown
+} board_trail_t;
 
 typedef struct {
     bool ai;                    // false: system voice key, true: id for /v1/voice/{id}
@@ -58,14 +72,16 @@ typedef struct {
     char side;                  // 'w' or 'b'
     char mode[16];
     int level;
+    bool flip;                  // the white pieces stand on the far side: fen is turned by 180 degrees
 } board_game_t;
 
 // What the board should show. Compare the *_rev counters to notice changes.
 typedef struct {
     uint32_t rev;               // +1 for every accepted response
     char state[24];             // for logs only
-    board_led_t leds[64];       // a1 = 0 ... h8 = 63
+    board_led_t leds[64];       // the backend's frame, a1 = 0 ... h8 = 63; show board_link_led()
     board_anim_t anim;          // read it through board_link_anim()
+    board_trail_t trail;        // read it through board_link_trail()
     board_game_t game;          // last known game, for playing on offline
     uint32_t voice_rev;         // +1: stop the current playback and play this list
     int voice_count;
@@ -104,6 +120,7 @@ typedef struct {
     uint32_t committed_id;      // newest event the backend has absorbed
     uint32_t dropped_id;        // newest event lost to a full buffer
     int64_t last_event_t;
+    uint32_t lift_id[64];       // event of a lift the backend has not answered yet, 0 = none
     bool dirty;                 // something changed since the last report
 
     board_input_t inputs[BOARD_LINK_MAX_INPUTS];
@@ -118,12 +135,12 @@ typedef struct {
     bool is_hello;
     char body[BOARD_LINK_REQUEST_SIZE];
     size_t body_len;
-    uint32_t sent_event_id;     // newest event in this request
+    uint32_t sent_event_id;     // newest event this request knows about
     int failures;
     int64_t sent_at, retry_at;
     int64_t failing_since;      // -1 = not failing
 
-    int64_t anim_until;
+    int64_t anim_until, trail_until;
 } board_link_t;
 
 // boot_id: 8-16 lowercase hex digits, random for every boot. occ: the pieces standing on
@@ -146,6 +163,11 @@ void board_link_network_up(board_link_t *link, int64_t now);
 
 board_effect_t board_link_effect(const board_link_t *link, int64_t now);
 board_anim_t board_link_anim(const board_link_t *link, int64_t now);
+const board_trail_t *board_link_trail(const board_link_t *link, int64_t now); // NULL = none
+
+// What one square shows: the backend's LED, or a soft yellow while a piece was just lifted
+// there and the backend has not answered yet.
+board_led_t board_link_led(const board_link_t *link, int sq);
 
 const char *board_effect_name(board_effect_t effect);
 

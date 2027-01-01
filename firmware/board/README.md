@@ -2,9 +2,15 @@
 
 負責 Wi-Fi、跟後端溝通、斷線重試。協定見 [`docs/protocol/`](../../docs/protocol/README.md)。
 
-感測板還沒接上，所以棋子先用打字模擬（`move e2 e4`），亮燈的格子和語音也先印在畫面上。確認鍵可以用開發板上的 **BOOT 鍵**：短按是確認，按住 1 秒是長按。
+感測板還沒接上，所以棋子先用打字模擬（`move e2 e4`），亮燈的格子和語音也先印在畫面上。
+| 按鈕 | 打字 | ESP32-C3 開發板 | 主控板（ESP32-S3） |
+|---|---|---|---|
+| 白鍵 = 確定 | `press` | **BOOT 鍵**（GPIO 9） | GPIO 4 |
+| 黑鍵 = 選擇 | `choose` | GPIO 10，板子上沒有第二顆鍵，可以不接 | GPIO 8 |
 
-> **還沒在真的板子上跑過。** 目前是在 ESP32-C3 模擬器（QEMU）裡接 Go 後端測的。模擬器沒有 Wi-Fi，所以 Wi-Fi、BOOT 鍵、狀態燈，還有 HTTPS，都要等上板才能驗證。
+想用實體的黑鍵，就在 C3 的 `10` 和 `GND` 兩支腳之間接一顆按鈕，或拿一條杜邦線碰一下。**只能碰 GND，不要碰到 5V 或 3V3。** 兩顆同時按不算，要都放開才重新開始。
+
+> **還沒在真的板子上跑過。** 目前是在 ESP32-C3 模擬器（QEMU）裡接 Go 後端測的。模擬器沒有 Wi-Fi，所以 Wi-Fi、按鈕、狀態燈，還有 HTTPS，都要等上板才能驗證。
 
 ## 需要什麼
 
@@ -56,15 +62,18 @@ restart
 ### 4. 下一步棋試試
 
 ```
-press            選單選第一項，按到出現 state=setup
-setup            把棋子擺到開局位置
-press            開始
-move e2 e4       走棋
-press            確認
+setup            把 32 顆棋子擺到開局位置，出現 state=choose_side
+choose           黑鍵：白光換到另一邊，再打一次換回來
+press            白鍵：開始
+lift e2          拿起棋子：馬上出現 local=e2#664C00，接著後端回可以走的格子
+place e4         放下，那格變成白色呼吸（~）= 等你按白鍵
+press            白鍵：走好了
 show             看盤面、亮燈的格子、連線狀態
 ```
 
-後端會回例如 `state=await_opponent_sync leds=e5#FFB000*,e7#FFB000`，意思是電腦要從 e7（恆亮）走到 e5（`*` = 閃爍）。輸入 `move e7 e5` 幫它走，就又輪到你。
+`local=` 是板子自己先亮的黃光，不用等後端。拿起加放下也可以一次打完：`move e2 e4`。
+
+後端會回例如 `state=await_opponent_sync leds=e5#0080FF*,e7#0080FF trail=e7>e6>e5`，意思是電腦要從 e7（恆亮）走到 e5（`*` = 閃爍）。輸入 `move e7 e5` 幫它走，就又輪到你。
 
 ### 5. 測斷線
 
@@ -85,9 +94,9 @@ show             看盤面、亮燈的格子、連線狀態
 
 ## 指令
 
-`help` 會列出全部。`wifi list`、`wifi remove <名稱>`、`backend`（看目前設定，不顯示 token）、`lift e2`、`place e4`、`clear`、`long`（長按）、`restart`。
+`help` 會列出全部。`wifi list`、`wifi remove <名稱>`、`backend`（看目前設定，不顯示 token）、`clear`（收走全部棋子）、`restart`。
 
-重開板子後模擬的棋子會清空，要接續上一盤就照亮燈的提示用 `place` 擺回去。
+重開板子 = 新的一盤，模擬的棋子也會清空。
 
 ## 正式後端
 
@@ -101,14 +110,14 @@ backend https://<Cloud Run 網址> nephew-01 <token>
 
 | 檔案 | 內容 |
 |---|---|
-| `../components/board_link/` | 協定邏輯：事件緩衝、`seq`、重試、重新同步、離線、按鍵長短按。沒有 I/O，可以在電腦上測 |
+| `../components/board_link/` | 協定邏輯：事件緩衝、`seq`、重試、重新同步、離線、剛拿起的棋子先亮燈、兩顆按鈕。沒有 I/O，可以在電腦上測 |
 | `main/main.c` | 主迴圈，唯一會改狀態的 task，其他 task 只傳訊息給它 |
 | `main/backend.c` | HTTP(S)：保持連線、10 秒逾時 |
 | `main/net_wifi.c` | 多組 Wi-Fi、自動重連 |
 | `main/app_config.c` | flash 裡的設定 |
 | `main/console.c` | 序列埠指令和模擬的棋子 |
 
-接上感測板時，`console.c` 的模擬棋子換成 `sensor_strip` 的讀值，`render()` 改成點亮 LED，協定那層不用動。
+接上感測板時，`console.c` 的模擬棋子換成 `sensor_strip` 的讀值，`render()` 改成照 `board_link_led()`、`board_link_anim()`、`board_link_trail()` 點亮 LED，協定那層不用動。
 
 ## 測試
 
@@ -124,7 +133,7 @@ test/e2e_qemu.py build-qemu                    # 模擬的 C3 接真的 Go 後�
 
 ## 還沒做
 
-- 感測板、棋盤 LED、播放語音
-- 沒網路時在本機繼續下棋：現在離線只會一直重連
+- 感測板、棋盤 LED、播放語音。燈效（閃爍、呼吸、路線光、開始動畫）的資料已經解析好，還沒有畫到真的 LED 上
+- 沒網路時在本機繼續下棋（第一版決定不做）：離線時只會一直重連
 - 連不上 Wi-Fi 時，用手機設定的頁面
 - ESP32-S3 N16R8 只確認能編譯

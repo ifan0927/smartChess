@@ -42,7 +42,7 @@ func checkSet(t *testing.T, s Set) {
 			requireLegal(t, fen, mv)
 		}
 	}
-	for _, o := range []Opponent{s.Levels[Hard], s.Hint} {
+	for _, o := range []Opponent{s.Levels[Strong], s.Hint} {
 		if mv, _ := o.NextMove(context.Background(), mateInOne); mv != "a1a8" {
 			t.Errorf("missed the mate in one: %s", mv)
 		}
@@ -53,7 +53,7 @@ func TestBuiltin(t *testing.T) { checkSet(t, BuiltinSet()) }
 
 func TestBuiltinTakesHangingQueen(t *testing.T) {
 	fen := "rnb1kbnr/pppp1ppp/8/4p3/4P2q/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 3"
-	if mv, _ := BuiltinSet().Levels[Hard].NextMove(context.Background(), fen); mv != "f3h4" {
+	if mv, _ := BuiltinSet().Levels[Strong].NextMove(context.Background(), fen); mv != "f3h4" {
 		t.Errorf("got %s, want f3h4", mv)
 	}
 }

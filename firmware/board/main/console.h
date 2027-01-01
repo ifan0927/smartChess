@@ -1,4 +1,4 @@
-// Serial console: setup commands and a simulated board (pieces and confirm button), until
+// Serial console: setup commands and a simulated board (pieces and buttons), until
 // the sensor strips are connected.
 #pragma once
 

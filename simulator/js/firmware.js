@@ -14,6 +14,8 @@ const WAITING_EFFECT_MS = 500;
 const OFFLINE_AFTER_MS = 30000;
 const RECONNECT_MS = 15000; // no local engine here, so keep trying to get back online
 const EVENT_BUFFER = 128;
+/** Duration of the animations that play once, in ms. */
+const ONE_SHOT = { celebrate: 3000, ready: 1700, start: 1500 };
 const BACKOFF = [1000, 2000, 4000, 8000];
 
 const randomHex = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n / 2)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -48,7 +50,10 @@ export class Firmware {
       if (now === this.sensed.has(sq)) return; // bounced back: no event
       if (now) this.sensed.add(sq); else this.sensed.delete(sq);
       if (!this.powered) return;
-      this.events.push({ id: ++this.eventId, sq, op: now ? 'place' : 'lift', t: Math.round(performance.now() - this.t0) });
+      const id = ++this.eventId;
+      if (now) this.lifted.delete(sq); else this.lifted.set(sq, id);
+      this.onChange();
+      this.events.push({ id, sq, op: now ? 'place' : 'lift', t: Math.round(performance.now() - this.t0) });
       if (this.events.length > EVENT_BUFFER) { this.events.shift(); this.overflow = true; }
       this.dirty = true;
       this.pump();
@@ -69,6 +74,7 @@ export class Firmware {
     this.t0 = performance.now();
     this.events = [];
     this.eventId = 0;
+    this.lifted = new Map(); // sq -> id of a lift the backend has not answered yet (local light)
     this.overflow = false;
     this.inputs = [];
     this.inFlight = null; // {path, since, attempt}
@@ -77,7 +83,7 @@ export class Firmware {
     this.helloReason = 'boot'; // 'resync' once a /hello of this boot succeeded
     this.status = 'online'; // online | offline | halted
     this.effect = 'boot'; // local overlay: boot | waiting | connecting | offline | error | null
-    this.frame = { state: null, leds: [], anim: null, game: null };
+    this.frame = { state: null, leds: [], anim: null, trail: null, game: null };
     this.lastResponse = null;
     this.settings = { volume: 6, brightness: 40 };
     this.failingSince = null;
@@ -98,7 +104,7 @@ export class Firmware {
     clearTimeout(this.reconnectTimer);
     this.voice.stop();
     this.effect = 'off';
-    this.frame = { state: null, leds: [], anim: null, game: null };
+    this.frame = { state: null, leds: [], anim: null, trail: null, game: null };
     this.onChange();
   }
 
@@ -156,6 +162,7 @@ export class Firmware {
   async #send(path, body, eventIds) {
     const gen = this.gen;
     const flight = { path, body, since: performance.now(), attempt: 0 };
+    const known = this.eventId; // the newest event this request knows about
     this.inFlight = flight;
     this.onChange();
     for (;;) {
@@ -186,6 +193,7 @@ export class Firmware {
           this.helloReason = 'resync';
           if (this.events.length) this.dirty = true; // the backend may have missed them
         }
+        for (const [sq, id] of this.lifted) if (id <= known) this.lifted.delete(sq);
         this.#apply(res.body, eventIds);
         break;
       }
@@ -236,13 +244,28 @@ export class Firmware {
       this.settings = { ...this.settings, ...resp.settings };
       this.voice.volume = this.settings.volume;
     }
-    this.frame = { state: resp.state, leds: resp.leds, anim: resp.anim || null, game: resp.game ?? null };
-    clearTimeout(this.animTimer);
-    if (resp.anim === 'celebrate') {
+    // A one-shot animation or trail goes on while the lights below it stay the same.
+    const old = this.frame;
+    const same = JSON.stringify(old.leds) === JSON.stringify(resp.leds);
+    const keepAnim = same && !resp.anim && ONE_SHOT[old.anim];
+    const keepTrail = same && !resp.trail && old.trail?.times;
+    this.frame = {
+      state: resp.state, leds: resp.leds, game: resp.game ?? null,
+      anim: keepAnim ? old.anim : resp.anim || null,
+      trail: keepTrail ? old.trail : resp.trail || null,
+    };
+    if (!same) this.ledsAt = performance.now(); // "glow" counts from here
+    if (!keepAnim) this.animAt = performance.now();
+    if (!keepTrail && JSON.stringify(old.trail) !== JSON.stringify(this.frame.trail)) this.trailAt = performance.now();
+    if (resp.trail?.times) this.trailAt = performance.now();
+    if (ONE_SHOT[resp.anim]) {
       const gen = this.gen;
+      clearTimeout(this.animTimer);
       this.animTimer = setTimeout(() => {
-        if (gen === this.gen && this.frame.anim === 'celebrate') { this.frame.anim = null; this.onChange(); }
-      }, 3000);
+        if (gen === this.gen && this.frame.anim === resp.anim) {
+          this.frame.anim = null; this.ledsAt = performance.now(); this.trailAt = this.ledsAt; this.onChange();
+        }
+      }, ONE_SHOT[resp.anim]);
     }
     this.voice.apply(resp.voice);
     if (resp.poll_ms) {

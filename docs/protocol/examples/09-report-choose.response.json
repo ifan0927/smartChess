@@ -1,0 +1,4 @@
+{"state":"choose_side","commit":true,
+ "leds":[{"sq":"a7","c":"#FFFFFF"},{"sq":"b7","c":"#FFFFFF"},{"sq":"c7","c":"#FFFFFF"},{"sq":"d7","c":"#FFFFFF"},{"sq":"e7","c":"#FFFFFF"},{"sq":"f7","c":"#FFFFFF"},{"sq":"g7","c":"#FFFFFF"},{"sq":"h7","c":"#FFFFFF"},{"sq":"a8","c":"#FFFFFF"},{"sq":"b8","c":"#FFFFFF"},{"sq":"c8","c":"#FFFFFF"},{"sq":"d8","c":"#FFFFFF"},{"sq":"e8","c":"#FFFFFF"},{"sq":"f8","c":"#FFFFFF"},{"sq":"g8","c":"#FFFFFF"},{"sq":"h8","c":"#FFFFFF"}],
+ "poll_ms":2000,
+ "game":{"id":"g_20261231_01","fen":"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1","side":"w","mode":"vs_ai","level":1,"flip":true}}

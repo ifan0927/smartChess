@@ -154,13 +154,13 @@ static int cmd_clear(int argc, char **argv)
 
 static int cmd_press(int argc, char **argv)
 {
-    board.input(BOARD_INPUT_PRESS);
+    board.input(BOARD_INPUT_CONFIRM);
     return 0;
 }
 
-static int cmd_long(int argc, char **argv)
+static int cmd_choose(int argc, char **argv)
 {
-    board.input(BOARD_INPUT_LONG);
+    board.input(BOARD_INPUT_CHOOSE);
     return 0;
 }
 
@@ -182,8 +182,8 @@ esp_err_t console_start(const console_callbacks_t *callbacks)
         {.command = "lift", .help = "Lift a piece: lift e2", .func = cmd_lift},
         {.command = "place", .help = "Put a piece down: place e4", .func = cmd_place},
         {.command = "move", .help = "Lift and place, captures included: move e2 e4", .func = cmd_move},
-        {.command = "press", .help = "Press the confirm button", .func = cmd_press},
-        {.command = "long", .help = "Hold the confirm button for a second", .func = cmd_long},
+        {.command = "press", .help = "Press the white button (confirm)", .func = cmd_press},
+        {.command = "choose", .help = "Press the black button (choose)", .func = cmd_choose},
     };
     board = *callbacks;
 

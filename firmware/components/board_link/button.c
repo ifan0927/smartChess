@@ -21,3 +21,17 @@ button_event_t button_update(button_t *b, bool pressed, int64_t now)
     }
     return BUTTON_NONE;
 }
+
+void button_pair_update(button_pair_t *p, bool confirm_pressed, bool choose_pressed, int64_t now,
+                        button_event_t *confirm, button_event_t *choose)
+{
+    *confirm = button_update(&p->confirm, confirm_pressed, now);
+    *choose = button_update(&p->choose, choose_pressed, now);
+    if (p->confirm.down && p->choose.down) {
+        p->blocked = true;
+    }
+    if (p->blocked) {
+        *confirm = *choose = BUTTON_NONE; // includes the release that ends the block
+        p->blocked = p->confirm.down || p->choose.down;
+    }
+}

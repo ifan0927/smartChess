@@ -34,17 +34,20 @@
       <div id="subtitle"><span id="subtitleLabel"></span><span id="subtitleText">（安靜）</span></div>
 
       <div id="controls">
-        <div class="knob">
-          <div class="label">旋鈕 <small>← → / 滾輪；↓ 按</small></div>
+        <div class="clock">
+          <div class="label">按鈕 <small>C 鍵 = 黑，Enter / 空白鍵 = 白</small></div>
           <div class="row">
-            <button id="knobL" title="逆時針一格">⟲</button>
-            <button id="knobPress" class="round" title="短按 = press，按住 0.7 秒 = long">按</button>
-            <button id="knobR" title="順時針一格">⟳</button>
+            <button id="chooseBtn" title="選邊；下棋中再看一次">⇄<br>選擇</button>
+            <button id="clockBtn" title="白光亮了按一下">✓<br>確定</button>
           </div>
         </div>
-        <div class="clock">
-          <div class="label">確認鍵（棋鐘）<small>Enter / 空白鍵</small></div>
-          <button id="clockBtn" title="短按 = press，按住 0.7 秒 = long">確認</button>
+        <div class="cards">
+          <div class="label">角色卡 <small>用手機碰卡片 = 開啟這個網頁</small></div>
+          <div class="row">
+            <button data-card="easy" title="簡單">🐣</button>
+            <button data-card="strong" title="厲害">🦖</button>
+            <button data-card="family" title="家人（兩個人下）">👨‍👩‍👧</button>
+          </div>
         </div>
       </div>
 
@@ -59,8 +62,9 @@
           <div id="box" class="pieces"></div>
         </div>
         <div class="row wrap">
-          <button id="btnArrange" title="幫電腦走棋、悔棋後擺回去、走錯時放回原位">照棋局擺好</button>
-          <button id="btnSetupAll" title="把所有棋子放回開局位置（會產生一連串 lift/place）">一鍵擺好開局</button>
+          <button id="btnArrange" title="幫電腦走棋、走錯時放回原位">照棋局擺好</button>
+          <button id="btnSetupAll" title="把所有棋子放回開局位置（會產生一連串 lift/place）">擺好，白棋在前</button>
+          <button id="btnSetupBlack" title="小朋友下黑棋：黑棋擺在按鈕這邊">擺好，黑棋在前</button>
           <button id="btnClear">清空棋盤</button>
         </div>
       </div>
@@ -75,7 +79,7 @@
       <details open>
         <summary>協定紀錄 <span id="logCount"></span></summary>
         <div class="row">
-          <label><input type="checkbox" id="hidePoll"> 隱藏 poll</label>
+          <label><input type="checkbox" id="hidePoll" checked> 隱藏 poll</label>
           <button id="btnLogClear">清除</button>
           <button id="btnLogDownload">下載 JSON</button>
           <span id="schemaStatus" class="muted"></span>
@@ -107,7 +111,6 @@
           <label>AI 語音生成 (ms)</label><input type="number" id="cfgVoiceMs" min="0" step="500">
           <label>平常也說話機率</label><input type="number" id="cfgVoiceChance" min="0" max="1" step="0.1">
           <label>AI 語音失敗 (204)</label><input type="checkbox" id="cfgVoiceFail">
-          <label>同步完播 your_turn</label><input type="checkbox" id="cfgYourTurn">
         </div>
       </details>
 

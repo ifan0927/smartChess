@@ -161,8 +161,7 @@ func StockfishSet(u *UCI) Set {
 	return Set{
 		Levels: [NumLevels]Opponent{
 			Easy:   wrap(Strength{Skill: 0, Depth: 1, MoveTime: 100 * time.Millisecond}, b.Levels[Easy]),
-			Normal: wrap(Strength{Skill: 4, Depth: 5, MoveTime: 200 * time.Millisecond}, b.Levels[Normal]),
-			Hard:   wrap(Strength{Skill: 12, MoveTime: 300 * time.Millisecond}, b.Levels[Hard]),
+			Strong: wrap(Strength{Skill: 12, MoveTime: 300 * time.Millisecond}, b.Levels[Strong]),
 		},
 		Hint: wrap(Strength{Skill: 20, MoveTime: 300 * time.Millisecond}, b.Hint),
 	}

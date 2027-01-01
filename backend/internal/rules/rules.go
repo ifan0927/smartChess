@@ -74,12 +74,26 @@ func (l *Line) Play(uci string) error {
 	return fmt.Errorf("illegal move %q in %s", uci, l.FEN())
 }
 
-// Pop takes back the last move and returns it.
-func (l *Line) Pop() Move {
-	m := l.moves[len(l.moves)-1]
-	l.moves = l.moves[:len(l.moves)-1]
-	l.positions = l.positions[:len(l.positions)-1]
-	return m
+// At returns the game as it was after the first n moves. Playing on either
+// one leaves the other unchanged.
+func (l *Line) At(n int) *Line {
+	return &Line{positions: l.positions[: n+1 : n+1], moves: l.moves[:n:n]}
+}
+
+// MoveAt returns move i, counted from 0.
+func (l *Line) MoveAt(i int) Move { return l.moves[i] }
+
+// Replaced returns the squares where position n has a piece that a later position m does
+// not have there: the squares a player must put something on to go back from m to n.
+func (l *Line) Replaced(n, m int) protocol.Occ {
+	was, is := l.positions[n].Board(), l.positions[m].Board()
+	var o protocol.Occ
+	for sq, p := range was.SquareMap() {
+		if is.Piece(sq) != p {
+			o |= protocol.Square(sq).Bit()
+		}
+	}
+	return o
 }
 
 // Len is the number of moves played.
@@ -122,6 +136,64 @@ func (l *Line) King(color string) protocol.Square {
 // InCheck reports whether the side to move is in check.
 func (l *Line) InCheck() bool {
 	return len(l.moves) > 0 && l.moves[len(l.moves)-1].m.HasTag(chess.Check)
+}
+
+// Path lists the squares a move or an attack passes, both ends included. A knight only has
+// the two ends.
+func Path(from, to protocol.Square) []protocol.Square {
+	df, dr := int(to%8)-int(from%8), int(to/8)-int(from/8)
+	n := max(abs(df), abs(dr))
+	if n == 0 || df != 0 && dr != 0 && abs(df) != abs(dr) {
+		return []protocol.Square{from, to}
+	}
+	out := make([]protocol.Square, 0, n+1)
+	for i := range n + 1 {
+		out = append(out, protocol.Square(int(from)+i*(df/n+8*(dr/n))))
+	}
+	return out
+}
+
+func abs(x int) int { return max(x, -x) }
+
+// CheckPath is the path from a piece that gives check to the king, nil without check.
+func (l *Line) CheckPath() []protocol.Square {
+	if !l.InCheck() {
+		return nil
+	}
+	king, b := l.King(l.Turn()), l.pos().Board()
+	for sq := range protocol.Square(64) {
+		p := b.Piece(chess.Square(sq))
+		if p == chess.NoPiece || p.Color().String() == l.Turn() {
+			continue
+		}
+		path := Path(sq, king)
+		df, dr := int(king%8)-int(sq%8), int(king/8)-int(sq/8)
+		straight, diagonal := df == 0 || dr == 0, abs(df) == abs(dr)
+		hits := false
+		switch p.Type() {
+		case chess.Pawn:
+			forward := 1
+			if p.Color() == chess.Black {
+				forward = -1
+			}
+			hits = abs(df) == 1 && dr == forward
+		case chess.Knight:
+			hits = abs(df*dr) == 2
+		case chess.Bishop:
+			hits = diagonal
+		case chess.Rook:
+			hits = straight
+		case chess.Queen:
+			hits = straight || diagonal
+		}
+		for _, between := range path[1 : len(path)-1] {
+			hits = hits && b.Piece(chess.Square(between)) == chess.NoPiece
+		}
+		if hits {
+			return path
+		}
+	}
+	return nil
 }
 
 // SAN returns the moves in standard algebraic notation.

@@ -7,7 +7,7 @@
 
 #include "cJSON.h"
 
-#define CELEBRATE_MS 3000
+#define TRAIL_RUN_MS 1500 // one run and the pause after it
 #define MAX_BACKOFF_MS 8000
 
 static int64_t backoff_ms(int failures)
@@ -71,11 +71,13 @@ void board_link_set_occ(board_link_t *l, uint64_t occ, int64_t now)
     for (int sq = 0; sq < 64; sq++) {
         if (lifted >> sq & 1) {
             add_event(l, sq, false, now);
+            l->lift_id[sq] = l->last_event_id;
         }
     }
     for (int sq = 0; sq < 64; sq++) {
         if (placed >> sq & 1) {
             add_event(l, sq, true, now);
+            l->lift_id[sq] = 0;
         }
     }
     l->occ = occ;
@@ -107,6 +109,7 @@ static void append(board_link_t *l, const char *fmt, ...)
 static void build_hello(board_link_t *l)
 {
     l->is_hello = true;
+    l->sent_event_id = l->last_event_id; // through occ
     l->body_len = 0;
     append(l, "{\"proto\":%d,\"fw\":\"%s\",\"voice_pack\":%d,\"boot_id\":\"%s\",\"occ\":\"0x%016" PRIx64 "\",\"reason\":\"%s\"}",
            BOARD_LINK_PROTO, l->fw, BOARD_LINK_VOICE_PACK, l->boot_id, l->occ, l->had_hello ? "resync" : "boot");
@@ -129,7 +132,10 @@ static void build_report(board_link_t *l)
         append(l, ",\"overflow\":true");
     }
     if (l->input_count) {
-        append(l, ",\"input\":{\"src\":\"clock\",\"event\":\"%s\"}}", l->inputs[0] == BOARD_INPUT_LONG ? "long" : "press");
+        board_input_t in = l->inputs[0];
+        append(l, ",\"input\":{\"src\":\"%s\",\"event\":\"%s\"}}",
+               in == BOARD_INPUT_CHOOSE || in == BOARD_INPUT_CHOOSE_LONG ? "choose" : "clock",
+               in == BOARD_INPUT_CONFIRM_LONG || in == BOARD_INPUT_CHOOSE_LONG ? "long" : "press");
         l->input_count--;
         memmove(l->inputs, l->inputs + 1, l->input_count * sizeof(l->inputs[0]));
     } else {
@@ -180,16 +186,96 @@ static void copy(char *dst, size_t size, const char *src)
     snprintf(dst, size, "%s", src ? src : "");
 }
 
-static bool parse_led(const cJSON *item, board_led_t leds[64])
+// Position of value in names, or 0 (the default) if it is missing or unknown.
+static int lookup(const char *value, const char *const names[], int count)
 {
-    int sq = board_square_parse(str(item, "sq"));
-    const char *color = str(item, "c"), *fx = str(item, "fx");
-    unsigned rgb;
-    if (sq < 0 || !color || strlen(color) != 7 || sscanf(color, "#%6x", &rgb) != 1) {
-        return false;
+    for (int i = 1; value && i < count; i++) {
+        if (!strcmp(value, names[i])) {
+            return i;
+        }
     }
-    leds[sq] = (board_led_t){.on = true, .blink = fx && !strcmp(fx, "blink"), .r = rgb >> 16, .g = rgb >> 8, .b = rgb};
+    return 0;
+}
+
+static bool parse_color(const char *s, unsigned *rgb)
+{
+    return s && strlen(s) == 7 && sscanf(s, "#%6x", rgb) == 1;
+}
+
+static void parse_led(const cJSON *item, board_led_t leds[64])
+{
+    static const char *const fx[] = {"solid", "blink", "breathe", "glow"};
+    int sq = board_square_parse(str(item, "sq"));
+    unsigned rgb;
+    if (sq >= 0 && parse_color(str(item, "c"), &rgb)) {
+        leds[sq] = (board_led_t){.on = true, .fx = lookup(str(item, "fx"), fx, 4), .r = rgb >> 16, .g = rgb >> 8, .b = rgb};
+    }
+}
+
+static board_trail_t parse_trail(const cJSON *trail)
+{
+    board_trail_t t = {0};
+    unsigned rgb;
+    if (!parse_color(str(trail, "c"), &rgb)) {
+        return t;
+    }
+    t.r = rgb >> 16;
+    t.g = rgb >> 8;
+    t.b = rgb;
+    const cJSON *times = cJSON_GetObjectItemCaseSensitive(trail, "times"), *item;
+    t.times = cJSON_IsNumber(times) && times->valueint > 0 ? times->valueint : 0;
+    cJSON_ArrayForEach(item, cJSON_GetObjectItemCaseSensitive(trail, "path")) {
+        int sq = board_square_parse(cJSON_GetStringValue(item));
+        if (sq < 0 || t.len == sizeof(t.path)) {
+            return (board_trail_t){0};
+        }
+        t.path[t.len++] = sq;
+    }
+    return t;
+}
+
+static bool same_leds(const board_led_t a[64], const board_led_t b[64])
+{
+    for (int i = 0; i < 64; i++) {
+        if (a[i].on != b[i].on || a[i].fx != b[i].fx || a[i].r != b[i].r || a[i].g != b[i].g || a[i].b != b[i].b) {
+            return false;
+        }
+    }
     return true;
+}
+
+// The lights of a response. An animation or trail that plays once goes on to its end if the
+// response (an answer to polling, for example) changes nothing about the lights.
+static void apply_lights(board_link_t *l, const cJSON *root, const cJSON *leds, int64_t now)
+{
+    static const char *const anims[] = {"", "thinking", "ready", "start", "celebrate"};
+    static const int duration[] = {0, 0, 1700, 1500, 3000};
+    board_view_t *v = &l->view;
+    board_led_t frame[64] = {0};
+    const cJSON *item;
+    cJSON_ArrayForEach(item, leds) {
+        parse_led(item, frame);
+    }
+    board_anim_t anim = lookup(str(root, "anim"), anims, 5);
+    board_trail_t trail = parse_trail(cJSON_GetObjectItemCaseSensitive(root, "trail"));
+
+    bool unchanged = same_leds(frame, v->leds) && anim == BOARD_ANIM_NONE && !trail.len;
+    bool anim_playing = duration[v->anim] && now < l->anim_until;
+    bool trail_playing = v->trail.times && now < l->trail_until;
+    memcpy(v->leds, frame, sizeof(frame));
+    if (!(unchanged && anim_playing)) {
+        v->anim = anim;
+        l->anim_until = now + duration[anim];
+    }
+    if (!(unchanged && trail_playing)) {
+        v->trail = trail;
+        l->trail_until = now + (int64_t)trail.times * TRAIL_RUN_MS;
+    }
+    for (int sq = 0; sq < 64; sq++) {
+        if (l->lift_id[sq] <= l->sent_event_id) {
+            l->lift_id[sq] = 0; // this frame already knows about the lift
+        }
+    }
 }
 
 static void apply_game(board_game_t *g, const cJSON *game)
@@ -206,6 +292,7 @@ static void apply_game(board_game_t *g, const cJSON *game)
     copy(g->mode, sizeof(g->mode), str(game, "mode"));
     g->side = side ? side[0] : 'w';
     g->level = cJSON_IsNumber(level) ? level->valueint : 0;
+    g->flip = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(game, "flip"));
 }
 
 static void apply_voice(board_view_t *v, const cJSON *voice)
@@ -271,21 +358,10 @@ static bool apply_response(board_link_t *l, const char *body, size_t len, int64_
     board_view_t *v = &l->view;
     v->rev++;
     copy(v->state, sizeof(v->state), state);
-
-    const cJSON *item;
-    memset(v->leds, 0, sizeof(v->leds));
-    cJSON_ArrayForEach(item, leds) {
-        parse_led(item, v->leds);
-    }
+    apply_lights(l, root, leds, now);
     if (!l->is_hello && cJSON_IsTrue(commit)) {
         commit_events(l);
     }
-
-    const char *anim = str(root, "anim");
-    v->anim = !anim ? BOARD_ANIM_NONE
-              : !strcmp(anim, "thinking") ? BOARD_ANIM_THINKING
-              : !strcmp(anim, "celebrate") ? BOARD_ANIM_CELEBRATE : BOARD_ANIM_NONE;
-    l->anim_until = now + CELEBRATE_MS;
 
     const cJSON *voice = cJSON_GetObjectItemCaseSensitive(root, "voice");
     if (cJSON_IsArray(voice)) {
@@ -395,8 +471,22 @@ board_effect_t board_link_effect(const board_link_t *l, int64_t now)
 
 board_anim_t board_link_anim(const board_link_t *l, int64_t now)
 {
-    if (l->view.anim == BOARD_ANIM_CELEBRATE && now >= l->anim_until) {
-        return BOARD_ANIM_NONE;
+    bool over = l->view.anim != BOARD_ANIM_THINKING && now >= l->anim_until;
+    return over ? BOARD_ANIM_NONE : l->view.anim;
+}
+
+const board_trail_t *board_link_trail(const board_link_t *l, int64_t now)
+{
+    const board_trail_t *t = &l->view.trail;
+    return t->len && (!t->times || now < l->trail_until) ? t : NULL;
+}
+
+board_led_t board_link_led(const board_link_t *l, int sq)
+{
+    board_led_t led = l->view.leds[sq];
+    // Only where the backend shows nothing, or the "your turn" glow that is dark most of the time.
+    if (l->lift_id[sq] && (!led.on || led.fx == BOARD_FX_GLOW)) {
+        return (board_led_t){.on = true, .fx = BOARD_FX_SOLID, .r = 0x66, .g = 0x4C, .b = 0x00};
     }
-    return l->view.anim;
+    return led;
 }

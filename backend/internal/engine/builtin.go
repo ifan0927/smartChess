@@ -217,8 +217,7 @@ func BuiltinSet() Set {
 	return Set{
 		Levels: [NumLevels]Opponent{
 			Easy:   Builtin{Depth: 1, Noise: 120, Limit: 2 * time.Second},
-			Normal: Builtin{Depth: 2, Noise: 40, Limit: 2 * time.Second},
-			Hard:   Builtin{Depth: 4, Noise: 5, Limit: 2 * time.Second},
+			Strong: Builtin{Depth: 4, Noise: 5, Limit: 2 * time.Second},
 		},
 		Hint: Builtin{Depth: 4, Limit: 2 * time.Second},
 	}

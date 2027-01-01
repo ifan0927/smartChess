@@ -50,6 +50,7 @@ type Server struct {
 	Machine *game.Machine
 	Store   store.Store
 	Auth    Authenticator
+	Cards   Cards    // character cards, nil without any
 	Origins []string // allowed CORS origins
 	// Dev adds GET /v1/debug/game and allows CORS from any localhost port.
 	Dev bool
@@ -73,6 +74,9 @@ func (s *Server) Handler() http.Handler {
 	if s.Dev {
 		mux.HandleFunc("GET /v1/debug/game", s.board(s.debugGame))
 	}
+	mux.HandleFunc("GET /c/{code}", s.cardPage)
+	mux.HandleFunc("POST /c/{code}", s.useCard)
+	mux.HandleFunc("GET /c/{$}", s.noCardPage)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	return s.cors(mux)
 }
