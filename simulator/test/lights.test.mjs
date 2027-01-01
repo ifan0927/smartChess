@@ -10,7 +10,13 @@ import { MockTransport } from '../js/transport.js';
 import { SoundPlayer } from '../js/sound.js';
 import { SQUARES, START_OCC, occToSquares } from '../js/occ.js';
 
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Fixed waits are too short on a busy machine. */
+async function until(what, done) {
+  for (const end = performance.now() + 10000; !done();) {
+    assert.ok(performance.now() < end, `still waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
 
 async function board(t, card) {
   const backend = new MockBackend({ config: { waitPollMs: 0 } });
@@ -21,8 +27,8 @@ async function board(t, card) {
   fw.primeSensors(occToSquares(START_OCC));
   t.after(() => fw.powerOff()); // or it retries for ever
   fw.boot();
-  await wait(60);
-  const sensor = async (sq, on) => { fw.sensor(sq, on); await wait(110); };
+  await until('the first answer', () => fw.frame.state);
+  const sensor = async (sq, on) => { fw.sensor(sq, on); await until(sq, () => fw.sensed.has(sq) === on); };
   return { fw, transport, sensor, running: () => fw.effects.map((e) => e.effect) };
 }
 
@@ -77,12 +83,14 @@ test('free play: place, capture, straighten, all without an answer', async (t) =
 test('help lights win over decoration', async (t) => {
   const { fw, sensor } = await board(t, 'easy');
   fw.input({ src: 'clock', event: 'press' });
-  await wait(1800); // the start animation
+  await until('the end of the start animation', () => fw.frame.state === 'await_player' && !fw.frame.anim);
   await sensor('e2', false);
+  await until('the legal squares', () => fw.frame.leds.some((l) => l.sq === 'e4'));
   const now = currentLights(fw, fw.effects[0].since + 100); // the ring is around e2 and crosses e4
   assert.deepEqual(now.e4, [0, 255, 0]);
   assert.ok(Object.values(now).some((c) => c[2] > c[1]), 'the ring is there too');
   await sensor('e4', true);
+  await until('the white light', () => fw.frame.leds[0]?.fx === 'breathe');
   assert.equal(new Set(currentLights(fw, fw.ledsAt).e4).size, 1, 'white: press the button');
   // Nobody there: fireflies, then dark. A touch brings the lights back.
   assert.equal(currentLights(fw, fw.touchedAt + IDLE_AFTER_MS + 1).e4?.[0] > 200, false);
