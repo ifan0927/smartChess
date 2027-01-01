@@ -40,9 +40,8 @@ main { display: flex; gap: 16px; padding: 12px 16px; align-items: flex-start; fl
 .sq.light { background: var(--wood-light); }
 .sq.dark { background: var(--wood-dark); }
 .sq .led { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: normal; }
-.sq .led.on { box-shadow: inset 0 0 calc(var(--sq) * .35) calc(var(--sq) * .08) var(--c); background: radial-gradient(circle, transparent 35%, color-mix(in srgb, var(--c) 45%, transparent) 100%); opacity: var(--b); }
-.sq .led.blink { animation: blink .8s steps(1) infinite; }
-@keyframes blink { 50% { opacity: 0; } }
+.sq .led { opacity: 0; }
+.sq .led.on { box-shadow: inset 0 0 calc(var(--sq) * .35) calc(var(--sq) * .08) var(--c); background: radial-gradient(circle, transparent 35%, color-mix(in srgb, var(--c) 45%, transparent) 100%); }
 .sq .piece { position: relative; font-size: calc(var(--sq) * .72); line-height: 1; z-index: 1; }
 .sq .piece.w { color: #fff; text-shadow: 0 0 2px #000, 0 0 1px #000; }
 .sq .piece.b { color: #111; text-shadow: 0 0 2px #fff8; }
@@ -65,10 +64,11 @@ main { display: flex; gap: 16px; padding: 12px 16px; align-items: flex-start; fl
 #subtitle.ai #subtitleText { color: #8fd3ff; }
 
 #controls { display: flex; gap: 24px; align-items: flex-end; margin: 8px 0; }
-.knob button { font-size: 20px; width: 48px; height: 48px; border-radius: 50%; }
-.knob button.round { background: #6b5a45; }
-#clockBtn { width: 120px; height: 56px; border-radius: 28px; background: #a8321e; font-size: 18px; font-weight: bold; border-color: #7a2010; }
-#clockBtn:active, .knob button:active { transform: translateY(2px); }
+.cards button { font-size: 26px; width: 56px; height: 56px; border-radius: 8px; }
+#clockBtn, #chooseBtn { width: 84px; height: 84px; border-radius: 50%; font-size: 17px; font-weight: bold; border: 5px solid #a56c37; }
+#clockBtn { background: #fbf8f2; color: #1e1a18; }
+#chooseBtn { background: #1e1a18; color: #fff; }
+#clockBtn:active, #chooseBtn:active { transform: translateY(2px); }
 
 #trays .tray { background: var(--panel); border-radius: 6px; padding: 6px 8px; margin: 6px 0; max-width: calc(var(--sq) * 8 + 40px); }
 .pieces { display: flex; flex-wrap: wrap; gap: 2px; min-height: 36px; }

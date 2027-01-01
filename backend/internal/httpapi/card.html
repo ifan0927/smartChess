@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>智慧棋盤</title>
+<style nonce="{{.Nonce}}">
+  body { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-content: center; justify-items: center;
+         text-align: center; padding: 24px; box-sizing: border-box; background: #fff6e5; color: #3b2a17;
+         font-family: system-ui, "PingFang TC", "Noto Sans TC", sans-serif; }
+  #face { font-size: 120px; line-height: 1.2; }
+  h1 { font-size: 30px; margin: 12px 0 8px; }
+  p { font-size: 19px; margin: 0; }
+  button { margin-top: 24px; font: inherit; font-size: 20px; padding: 12px 28px; border: 0; border-radius: 28px;
+           background: #a8321e; color: #fff; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body data-opponent="{{.Opponent}}">
+<div id="face">♟️</div>
+<h1 id="title">{{.Text}}</h1>
+<p id="note" role="status"></p>
+<button id="again" hidden>再試一次</button>
+<script nonce="{{.Nonce}}">
+(() => {
+  const who = {
+    easy: ['🐣', '簡單的對手來了！'],
+    strong: ['🦖', '厲害的對手來了！'],
+    family: ['👨‍👩‍👧', '跟家人一起下！'],
+  }[document.body.dataset.opponent];
+  if (!who) return;
+  const $ = (id) => document.getElementById(id);
+  const card = location.pathname;
+  async function send() {
+    $('again').hidden = true;
+    try {
+      const r = await fetch(card, { method: 'POST' });
+      if (!r.ok) throw new Error(r.status);
+      const { applies } = await r.json();
+      $('face').textContent = who[0];
+      $('title').textContent = who[1];
+      $('note').textContent = applies === 'now' ? '可以回去下棋了' : '這盤先下完，下一盤就換過來';
+      history.replaceState(null, '', '/c/'); // reloading this tab later must not send again
+    } catch {
+      $('title').textContent = '沒有連上棋盤';
+      $('note').textContent = '看一下手機有沒有網路，再試一次';
+      $('again').hidden = false;
+    }
+  }
+  $('again').onclick = send;
+  // A browser may load the page ahead of time: wait until somebody looks at it.
+  if (document.prerendering) document.addEventListener('prerenderingchange', send, { once: true });
+  else send();
+})();
+</script>
+</body>
+</html>

@@ -4,7 +4,7 @@ import { MockBackend, DEFAULT_CONFIG } from './mock/backend.js';
 import { MockTransport, HttpTransport } from './transport.js';
 import { VoicePlayer, parseVoiceCatalog } from './voice.js';
 import { loadSchemas, schemaFor } from './schema.js';
-import { SQUARES, FILES, startPieces } from './occ.js';
+import { SQUARES, FILES, startPieces, turnSq } from './occ.js';
 
 const $ = (id) => document.getElementById(id);
 const GLYPH = { K: '♚', Q: '♛', R: '♜', B: '♝', N: '♞', P: '♟' };
@@ -61,7 +61,7 @@ function makeTransport() {
 function mockConfig() {
   return {
     aiThinkMs: cfg.aiThinkMs, aiVoiceMs: cfg.aiVoiceMs, aiVoiceChance: cfg.aiVoiceChance,
-    aiVoiceFail: cfg.aiVoiceFail, yourTurnAfterSync: cfg.yourTurnAfterSync,
+    aiVoiceFail: cfg.aiVoiceFail,
   };
 }
 makeTransport();
@@ -103,10 +103,12 @@ function clickSquare(sq) {
   render();
 }
 
-/** Move every piece so the board shows the standard start position (sensor events included). */
-function setupAll() {
+const turnPieces = (pieces) => Object.fromEntries(Object.entries(pieces).map(([sq, p]) => [turnSq(sq), p]));
+
+/** Put every piece on its start square (sensor events included), white or black in front. */
+function setupAll(blackInFront = false) {
   const all = [...Object.values(world.pieces), ...world.hand, ...world.box];
-  const want = startPieces();
+  const want = blackInFront ? turnPieces(startPieces()) : startPieces();
   const pool = {};
   for (const p of all) pool[p] = (pool[p] || 0) + 1;
   const before = new Set(Object.keys(world.pieces));
@@ -122,20 +124,20 @@ function setupAll() {
 }
 
 /**
- * Put the real pieces where the backend's game has them: makes the opponent's move,
- * restores the board after an undo or takes back a wrong move. The pieces are lifted
+ * Put the real pieces where the backend's game has them: makes the opponent's move or
+ * takes back a wrong move. The pieces are lifted
  * first and placed after the debounce time, like a careful player would.
  */
 let arranging = false;
 async function arrangeLikeGame() {
   if (arranging) return;
-  if (fw.frame.state === 'setup') { setupAll(); return; }
+  if (fw.frame.state === 'setup') { setupAll(world.pieces.a1 === 'bR' || world.pieces.e1 === 'bK'); return; }
   const fen = fw.frame.game?.fen;
   if (!fen) { flash('目前沒有進行中的棋局'); return; }
   arranging = true;
   try {
-    const want = piecesFromFen(fen);
-    const lit = new Set(fw.frame.state === 'menu' ? [] : (fw.frame.leds || []).map((l) => l.sq));
+    const want = fw.frame.game.flip ? turnPieces(piecesFromFen(fen)) : piecesFromFen(fen);
+    const lit = new Set((fw.frame.leds || []).map((l) => l.sq));
     const change = SQUARES.filter((sq) => world.pieces[sq] !== want[sq] || (world.pieces[sq] && lit.has(sq)));
     const lifted = change.filter((sq) => world.pieces[sq]);
     const pool = [...world.hand, ...lifted.map((sq) => world.pieces[sq]), ...world.box];
@@ -222,34 +224,59 @@ function clearBoard() {
   saveWorld(); render();
 }
 
-// Buttons with short press / long hold (0.7 s).
+const LONG_MS = 1000; // protocol §4.2: held for 1 s = "long"
+
+// Buttons with short press / long hold.
 function holdButton(el, onPress, onLong) {
   let t = null; let long = false;
-  const down = (e) => { e.preventDefault(); long = false; t = setTimeout(() => { long = true; onLong(); }, 700); };
+  const down = (e) => { e.preventDefault(); long = false; t = setTimeout(() => { long = true; onLong(); }, LONG_MS); };
   const up = () => { if (t === null) return; clearTimeout(t); t = null; if (!long) onPress(); };
   el.addEventListener('pointerdown', down);
   el.addEventListener('pointerup', up);
   el.addEventListener('pointerleave', () => { if (t !== null) { clearTimeout(t); t = null; } });
 }
 const clock = (event) => fw.input({ src: 'clock', event });
-const knob = (event, delta) => fw.input(delta === undefined ? { src: 'knob', event } : { src: 'knob', event, delta });
+const choose = (event) => fw.input({ src: 'choose', event });
 holdButton($('clockBtn'), () => clock('press'), () => clock('long'));
-holdButton($('knobPress'), () => knob('press'), () => knob('long'));
-$('knobL').onclick = () => knob('rotate', -1);
-$('knobR').onclick = () => knob('rotate', 1);
-document.querySelector('.knob').addEventListener('wheel', (e) => { e.preventDefault(); knob('rotate', e.deltaY > 0 ? 1 : -1); }, { passive: false });
+holdButton($('chooseBtn'), () => choose('press'), () => choose('long'));
+let keyHold = null; // {timer} while Enter / space is down
 document.addEventListener('keydown', (e) => {
   if (document.activeElement?.matches('input:not([type=checkbox]), select, textarea')) return;
-  if (e.key === 'ArrowLeft') knob('rotate', -1);
-  else if (e.key === 'ArrowRight') knob('rotate', 1);
-  else if (e.key === 'ArrowDown') knob('press');
-  else if (e.key === 'Enter' || e.key === ' ') clock('press');
-  else return;
+  if (e.key.toLowerCase() === 'c' && !e.repeat && !e.ctrlKey && !e.metaKey) { choose('press'); return; }
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    if (!e.repeat && !keyHold) {
+      keyHold = { timer: setTimeout(() => { keyHold.timer = null; clock('long'); }, LONG_MS) };
+    }
+    return;
+  }
+});
+
+document.addEventListener('keyup', (e) => {
+  if ((e.key !== 'Enter' && e.key !== ' ') || !keyHold) return;
   e.preventDefault();
+  if (keyHold.timer) { clearTimeout(keyHold.timer); clock('press'); }
+  keyHold = null;
+});
+// Character cards: the phone page of the real backend, or the mock directly.
+document.querySelectorAll('[data-card]').forEach((b) => {
+  b.onclick = () => {
+    const who = b.dataset.card;
+    if (backend) {
+      const applies = backend.useCard(who);
+      save(LS.db, backend.db);
+      flash(applies === 'now' ? '換對手了' : '下一盤換對手');
+    } else if (cfg.boardId.startsWith('sim-')) {
+      window.open(`${cfg.url.replace(/\/$/, '')}/c/dev.${who}.${cfg.boardId}`, '_blank', 'noopener,width=390,height=640');
+    } else {
+      flash('正式的棋盤要用自己的卡片網址');
+    }
+  };
 });
 
 $('btnHandToBox').onclick = () => { world.box.push(...world.hand); world.hand = []; world.sel = -1; saveWorld(); render(); };
-$('btnSetupAll').onclick = setupAll;
+$('btnSetupAll').onclick = () => setupAll();
+$('btnSetupBlack').onclick = () => setupAll(true);
 $('btnArrange').onclick = arrangeLikeGame;
 $('btnClear').onclick = clearBoard;
 $('btnReboot').onclick = () => { fw.primeSensors(Object.keys(world.pieces)); fw.boot(); };
@@ -297,7 +324,6 @@ bind('cfgThink', 'aiThinkMs');
 bind('cfgVoiceMs', 'aiVoiceMs');
 bind('cfgVoiceChance', 'aiVoiceChance');
 bind('cfgVoiceFail', 'aiVoiceFail', 'checkbox');
-bind('cfgYourTurn', 'yourTurnAfterSync', 'checkbox');
 bind('cfgTts', 'tts', 'checkbox');
 bind('cfgBackend', 'backend', 'text');
 bind('cfgUrl', 'url', 'text');
@@ -338,16 +364,12 @@ function addLog(e) {
 
 // ------------------------------------------------------------------ side panel: what is going on
 
-let option = null; // menu option under the cursor (system voice key)
-let complaint = null; // why the last confirm was not accepted
+let complaint = false; // the last move was not accepted
 let gameInfo = null; // {game, fen, san}
 function noteVoice(e) {
   if (e.status !== 200) return;
-  const keys = (e.response.voice || []).map((v) => v.sys).filter((k) => k?.startsWith('menu_'));
   const said = (e.response.voice || []).map((v) => v.sys);
-  if (e.response.commit || said.length) complaint = said.find((k) => k === 'illegal_move' || k === 'not_finished') || null;
-  if (e.response.state !== 'menu') option = null;
-  else if (keys.length) option = keys.at(-1);
+  if (e.response.commit || said.length) complaint = said.includes('illegal_move');
 }
 
 let refreshing = false; let refreshAgain = false;
@@ -362,11 +384,11 @@ async function refreshGame() {
   renderGame();
 }
 
-const MODES = { vs_ai: '跟電腦下', two_player: '雙人對下', grandparent: '阿公阿嬤模式' };
-const LEVELS = ['簡單', '普通', '困難'];
+const MODES = { vs_ai: '跟電腦下', two_player: '跟家人下' };
+const LEVELS = ['簡單', '厲害'];
 const REASONS = {
   checkmate: '將死', stalemate: '逼和', insufficient_material: '子力不足', threefold_repetition: '同一局面出現三次',
-  fifty_moves: '五十步沒有吃子或動兵', resigned: '認輸',
+  fifty_moves: '五十步沒有吃子或動兵',
 };
 
 function guidance() {
@@ -376,18 +398,18 @@ function guidance() {
   const g = fw.frame.game;
   const turn = g ? PIECE_NAMES[g.fen.split(' ')[1]] : '';
   switch (fw.frame.state) {
-    case 'menu': {
-      if (option === 'menu_volume' || option === 'menu_brightness') {
-        return `選單「${voiceCatalog[option]}」：確認鍵進入，轉旋鈕調整（目前音量 ${fw.settings.volume}、亮度 ${fw.settings.brightness}）。`;
-      }
-      return `選單，目前選項「${voiceCatalog[option] || '…'}」：轉旋鈕換選項，按確認鍵選定。`;
+    case 'setup': return '擺棋：綠燈要放棋子，紅燈要拿走。'
+      + (gameInfo?.game?.moves?.length && !gameInfo.game.result ? '想接著下剛才那盤：按一下白鍵，燈會改成那盤的位置。' : '');
+    case 'choose_side': return '白光要亮在白棋上：不對就按黑鍵換邊，對了按白鍵開始。想下黑棋就把黑棋擺在前面。';
+    case 'await_player': {
+      const first = g && g.fen.startsWith('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w');
+      return `${complaint ? voiceCatalog.illegal_move + ' ' : ''}輪到${turn}：走完白光亮了，按白鍵。`
+        + (first ? '想換邊：按黑鍵。' : '按黑鍵再看一次電腦剛剛那步。想收回上一步：把棋子放回原位。');
     }
-    case 'setup': return '擺棋：綠燈要放棋子，紅燈要拿走。擺好後按確認鍵開始。';
-    case 'await_player': return `${complaint ? voiceCatalog[complaint] + ' ' : ''}輪到${turn}：移動棋子（吃子要先把對方的棋子拿起來），走完按確認鍵。按旋鈕開對局選單。`;
     case 'opponent_thinking': return '電腦思考中…';
-    case 'await_opponent_sync': return '幫電腦走棋：把亮燈的棋子移到閃爍的格子。';
-    case 'out_of_sync': return '照燈號擺回去：綠燈放棋子、紅燈拿走、橘燈移到閃爍的格子。全部擺好還沒過就按確認鍵。';
-    case 'game_over': return '這盤結束了，按確認鍵回選單。';
+    case 'await_opponent_sync': return '幫電腦走棋：閃紅燈的棋子先拿走，再把藍燈的棋子移到閃爍的格子，不用按鍵。想收回自己剛才那步，把它放回原位就好。';
+    case 'out_of_sync': return '有棋子跑掉了：綠燈要放棋子，紅燈要拿走。擺好還沒過就按白鍵。';
+    case 'game_over': return '這盤結束了。把棋子擺回開局的位置就是新的一盤。';
     default: return '連線中…';
   }
 }
@@ -396,7 +418,7 @@ function renderGame() {
   const el = $('gameInfo');
   const g = gameInfo?.game;
   if (!g) { el.innerHTML = '<span class="muted">還沒有棋局</span>'; $('moves').innerHTML = ''; return; }
-  const mode = MODES[g.mode] + (g.mode === 'vs_ai' ? `（${LEVELS[g.level]}，你下${g.side === 'w' ? '白' : '黑'}棋）` : g.mode === 'grandparent' ? `（輔助${PIECE_NAMES[g.side]}）` : '');
+  const mode = MODES[g.mode] + (g.mode === 'vs_ai' ? `（${LEVELS[g.level]}，你下${g.side === 'w' ? '白' : '黑'}棋）` : '');
   let status = `輪到${PIECE_NAMES[gameInfo.fen.split(' ')[1]]}`;
   if (g.result) {
     const why = REASONS[g.reason] || '';
@@ -429,39 +451,59 @@ function buildBoard() {
 }
 buildBoard();
 
-let animTick = 0;
-setInterval(() => { if (fw.frame.anim) { animTick++; renderLeds(); } }, 120);
+setInterval(() => renderLeds(), 50);
 
-/** LED colours for the current frame, or the firmware's built-in animation. */
+const RING = ['c3', 'd3', 'e3', 'f3', 'f4', 'f5', 'f6', 'e6', 'd6', 'c6', 'c5', 'c4'];
+const TRAIL_MS = 1500; // the light runs for 1 s, then rests
+const GLOW_MS = 1200;
+const GLOW_EVERY_MS = 20000;
+
+/** LEDs right now as {square: [color, level 0-1]}: what the firmware does with a frame. */
 function currentLeds() {
-  const anim = fw.frame.anim;
-  if (anim === 'thinking') {
-    const ring = ['c3', 'd3', 'e3', 'f3', 'f4', 'f5', 'f6', 'e6', 'd6', 'c6', 'c5', 'c4'];
-    const out = {};
-    for (let k = 0; k < 3; k++) out[ring[(animTick + k) % ring.length]] = { c: '#3d7bff' };
-    return out;
-  }
-  if (anim === 'celebrate') {
-    const out = {};
-    for (const sq of SQUARES) {
-      const h = ((FILES.indexOf(sq[0]) + Number(sq[1])) * 30 + animTick * 25) % 360;
-      out[sq] = { c: `hsl(${h} 100% 55%)` };
-    }
-    return out;
-  }
+  const { anim, trail, leds } = fw.frame;
+  const now = performance.now();
   const out = {};
-  for (const l of fw.frame.leds || []) out[l.sq] = l;
+  const t = now - (fw.animAt || 0);
+  if (anim === 'thinking') {
+    for (let k = 0; k < 4; k++) out[RING[(Math.floor(now / 90) + 12 - k) % 12]] = ['#0080FF', 1 - k * 0.24];
+  } else if (anim === 'ready') { // the squares with pieces flash three times
+    if (Math.floor(t / 280) % 2 === 0) for (const sq of fw.sensed) out[sq] = ['#FFFFFF', 1];
+  } else if (anim === 'start') { // a green wave away from the player
+    for (const sq of SQUARES) { const d = t / 130 - Number(sq[1]) + 1; if (d > 0 && d < 4) out[sq] = ['#00FF00', 1 - d / 4]; }
+  } else if (anim === 'celebrate') {
+    for (const sq of SQUARES) out[sq] = [`hsl(${((FILES.indexOf(sq[0]) + Number(sq[1])) * 24 + t / 5) % 360} 100% 55%)`, 1];
+  }
+  if (anim) return out;
+
+  const age = now - (fw.ledsAt || 0);
+  for (const l of leds || []) {
+    let level = 1;
+    if (l.fx === 'blink') level = Math.floor(age / 400) % 2 ? 0 : 1;
+    if (l.fx === 'breathe') level = 0.75 + 0.25 * Math.cos(age / 260);
+    if (l.fx === 'glow') level = age % GLOW_EVERY_MS < GLOW_MS ? 0.75 * Math.sin((Math.PI * (age % GLOW_EVERY_MS)) / GLOW_MS) : 0;
+    if (level > 0.02) out[l.sq] = [l.c, level];
+  }
+  const run = now - (fw.trailAt || 0);
+  if (trail && (!trail.times || run < trail.times * TRAIL_MS)) {
+    const head = ((run % TRAIL_MS) / 1000) * trail.path.length;
+    if (run % TRAIL_MS < 1000) trail.path.forEach((sq, i) => { const d = head - i; if (d > 0) out[sq] = [trail.c, d < 1.5 ? 1 : 0.35]; });
+  }
   return out;
 }
 
+const shownLeds = {};
 function renderLeds() {
   const leds = currentLeds();
   const b = 0.3 + 0.7 * ((fw.settings?.brightness ?? 40) / 100);
   for (const sq of SQUARES) {
+    const [c, level] = leds[sq] || ['', 0];
+    const key = `${c} ${(level * b).toFixed(2)}`;
+    if (shownLeds[sq] === key) continue;
+    shownLeds[sq] = key;
     const led = squareEls[sq].firstChild;
-    const l = leds[sq];
-    led.className = 'led' + (l ? ' on' : '') + (l?.fx === 'blink' ? ' blink' : '');
-    if (l) { led.style.setProperty('--c', l.c); led.style.setProperty('--b', b); }
+    led.className = 'led' + (c ? ' on' : '');
+    led.style.setProperty('--c', c || 'transparent');
+    led.style.opacity = level * b;
   }
 }
 

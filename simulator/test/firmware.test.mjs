@@ -10,13 +10,14 @@ import { occToSquares, START_OCC } from '../js/occ.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function setup({ latencyMs = 40 } = {}) {
-  const backend = new MockBackend({ config: { aiVoiceChance: 0 } });
+/** h1 is empty unless `ready`: the board then stays in setup, which commits everything. */
+function setup({ latencyMs = 40, ready = false } = {}) {
+  const backend = new MockBackend({ config: { aiVoiceChance: 0, waitPollMs: 0, startMs: 100 } });
   const transport = new MockTransport(backend, { latencyMs });
   const log = [];
   const voice = new VoicePlayer({ catalog: {}, fetchAi: async () => ({ status: 204 }) });
   const fw = new Firmware({ transport, voice, log: (e) => log.push(e), onChange: () => {} });
-  fw.primeSensors(occToSquares(START_OCC));
+  fw.primeSensors(occToSquares(START_OCC).filter((sq) => ready || sq !== 'h1'));
   return { backend, transport, fw, log };
 }
 
@@ -40,14 +41,14 @@ test('one request in flight; rotations queued meanwhile are summed', async () =>
 });
 
 test('lost response: retried with the same seq and body; backend replays', async () => {
-  const { fw, log, transport, backend } = setup();
+  const { fw, log, transport, backend } = setup({ ready: true });
   fw.boot();
   await idle(fw);
   transport.faults.push('lost');
   // Shorten the board timeout for the test by patching the transport call.
   const post = transport.post.bind(transport);
   transport.post = (p, b) => post(p, b, { timeoutMs: 300 });
-  fw.input({ src: 'knob', event: 'rotate', delta: 1 });
+  fw.input({ src: 'choose', event: 'press' });
   await wait(1800); // timeout 300 ms + backoff 1 s
   await idle(fw);
   const r = log.filter((e) => e.path === '/v1/report');
@@ -55,21 +56,21 @@ test('lost response: retried with the same seq and body; backend replays', async
   assert.equal(r[0].error, 'timeout');
   assert.deepEqual(r[1].request, r[0].request);
   assert.equal(r[1].status, 200);
-  assert.equal(backend.db.ui.menu.idx, 1, 'rotation applied once');
+  assert.equal(backend.db.flip, true, 'the press counts once');
 });
 
 test('events that happen while a request is in flight survive its commit', async () => {
   const { fw, log } = setup({ latencyMs: 300 });
   fw.boot();
   await idle(fw);
-  fw.sensor('a2', false); // menu: commit:true for this one
+  fw.sensor('a2', false); // setup: commit:true for this one
   await wait(150); // debounce done, request in flight
   assert.ok(fw.inFlight);
   fw.sensor('b2', false);
   await wait(120);
   assert.equal(fw.events.length, 2);
   await idle(fw);
-  // Both requests committed (menu), buffer is empty and b2 was reported in the second one.
+  // Both requests committed (setup), buffer is empty and b2 was reported in the second one.
   const r = log.filter((e) => e.path === '/v1/report');
   assert.deepEqual(r[0].request.events.map((e) => e.sq), ['a2']);
   assert.deepEqual(r[1].request.events.map((e) => e.sq), ['b2']);
@@ -100,19 +101,18 @@ test('409 stale_seq triggers a new /hello', async () => {
 });
 
 test('a resync /hello says so and stays on the current screen', async () => {
-  const { fw, log, transport } = setup();
+  const { fw, log, transport } = setup({ ready: true });
   fw.boot();
   await idle(fw);
-  fw.input({ src: 'knob', event: 'press' }); // vs_ai -> level menu
+  fw.input({ src: 'clock', event: 'press' }); // starts the game
   await idle(fw);
   transport.faults.push('stale_seq');
-  fw.input({ src: 'knob', event: 'rotate', delta: 1 });
+  fw.input({ src: 'clock', event: 'press' });
   await wait(50);
   await idle(fw);
   const hellos = log.filter((e) => e.path === '/v1/hello');
   assert.deepEqual(hellos.map((e) => e.request.reason), ['boot', 'resync']);
-  assert.equal(fw.frame.state, 'menu');
-  assert.equal(fw.frame.leds.length, 3, 'still the level menu');
+  assert.equal(fw.frame.state, 'await_player');
   assert.equal(hellos[1].response.voice, undefined, 'no greeting');
 });
 
@@ -132,5 +132,5 @@ test('events from an offline spell are reported after the resync; presses are ig
   const last = log.at(-1);
   assert.equal(last.path, '/v1/report');
   assert.deepEqual(last.request.events.map((e) => e.sq), ['a2']);
-  assert.equal(fw.events.length, 0, 'committed by the menu');
+  assert.equal(fw.events.length, 0, 'committed in setup');
 });

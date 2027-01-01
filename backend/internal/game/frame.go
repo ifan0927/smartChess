@@ -5,24 +5,43 @@ import (
 	"github.com/ifan0927/smartchess/backend/internal/rules"
 )
 
-// LED colors.
+// LED colors, one meaning each. docs/led-colors.md explains them: keep both in sync.
 const (
-	amber = "#FFB000" // the opponent's move, menu cursor
-	green = "#00FF00" // put a piece here, legal target
-	red   = "#FF0000" // take this piece away
-	white = "#FFFFFF" // the piece in the player's hand
-	blue  = "#0080FF" // hint
-	dim   = "#404040" // other menu options
+	white  = "#FFFFFF" // press the white button
+	yellow = "#FFBE00" // your turn; also the smile after a win
+	green  = "#00FF00" // a piece can go here
+	blue   = "#0080FF" // move this piece: the opponent's move
+	red    = "#FF0000" // careful: wrong, take it away, king in check
+
+	// softYellow marks the pieces that can save the king.
+	softYellow = "#664C00"
 )
+
+// smile is what the board shows after a win, seen from the buttons.
+var smile = [8]string{
+	"..####..",
+	".#....#.",
+	"#.#..#.#",
+	"#......#",
+	"#.#..#.#",
+	"#..##..#",
+	".#....#.",
+	"..####..",
+}
 
 // frame is a full LED frame: one LED per square, the last write wins.
 type frame struct{ leds []protocol.LED }
 
 func (f *frame) set(sq protocol.Square, color string, blink bool) {
-	l := protocol.LED{Sq: sq, C: color}
+	fx := ""
 	if blink {
-		l.FX = "blink"
+		fx = protocol.FXBlink
 	}
+	f.setFX(sq, color, fx)
+}
+
+func (f *frame) setFX(sq protocol.Square, color, fx string) {
+	l := protocol.LED{Sq: sq, C: color, FX: fx}
 	for i := range f.leds {
 		if f.leds[i].Sq == sq {
 			f.leds[i] = l
@@ -44,14 +63,18 @@ func (f *frame) diff(occ, target protocol.Occ) {
 
 func (t *turn) protocolState() string {
 	switch {
-	case t.Menu != nil:
-		return protocol.StateMenu
 	case t.Phase == PhaseSetup:
 		return protocol.StateSetup
+	case t.Phase == PhaseSide:
+		return protocol.StateChooseSide
 	case t.Phase == PhaseOver:
 		return protocol.StateGameOver
-	case len(t.Steps) > 0:
-		if t.Stray || t.Steps[0].Kind != StepOpponent {
+	case t.Tidying && t.Restore:
+		return protocol.StateOutOfSync
+	case t.Tidying:
+		return protocol.StateSetup
+	case t.Step != nil:
+		if t.Stray {
 			return protocol.StateOutOfSync
 		}
 		return protocol.StateAwaitOpponentSync
@@ -66,55 +89,88 @@ func (t *turn) protocolState() string {
 func (t *turn) frame() []protocol.LED {
 	f := &frame{leds: []protocol.LED{}}
 	switch t.protocolState() {
-	case protocol.StateMenu:
-		t.menuFrame(f)
 	case protocol.StateSetup:
-		if t.occ == protocol.StartOcc {
-			for _, sq := range protocol.StartOcc.Squares() {
-				f.set(sq, green, false)
-			}
-		}
 		f.diff(t.occ, protocol.StartOcc)
+	case protocol.StateChooseSide:
+		for sq := range protocol.Square(16) { // where white stands
+			f.set(sq, white, false)
+		}
 	case protocol.StateGameOver:
-		t.overFrame(f)
+		if t.Game.Result == ResultWin {
+			for sq := range protocol.Square(64) {
+				if smile[7-sq/8][sq%8] == '#' {
+					f.set(t.turnedSq(sq), yellow, false)
+				}
+			}
+		} else if t.Game.Loser != "" {
+			f.set(t.line.King(t.Game.Loser), red, false)
+		}
 	case protocol.StateAwaitOpponentSync, protocol.StateOutOfSync:
-		t.stepFrame(f)
+		if t.Tidying {
+			f.diff(t.occ, t.target())
+		} else {
+			t.stepFrame(f)
+		}
 	case protocol.StateAwaitPlayer:
 		t.playerFrame(f)
 	}
 	return f.leds
 }
 
+// stepTrail shows the way of the opponent's move until the player picks the piece up.
+func (t *turn) stepTrail() *protocol.Trail {
+	st := t.Step
+	if t.Stray || t.Tidying || !t.occ.Has(st.From) || st.Capture && lastIndex(t.events, st.To, protocol.Lift) < 0 {
+		return nil
+	}
+	return &protocol.Trail{Path: rules.Path(st.From, st.To), C: blue}
+}
+
+// stepFrame shows the opponent's move, one action at a time.
 func (t *turn) stepFrame(f *frame) {
-	st := t.Steps[0]
+	st := t.Step
 	if t.Stray {
 		f.diff(t.occ, st.Expected)
 		return
 	}
-	f.set(st.From, amber, false)
-	f.set(st.To, amber, true)
-	for _, sq := range st.Extra {
-		if st.Expected.Has(sq) {
-			f.set(sq, amber, true)
-		} else {
-			f.set(sq, red, true)
+	switch {
+	case st.Capture && lastIndex(t.events, st.To, protocol.Lift) < 0:
+		f.set(st.From, blue, false)
+		f.set(st.To, red, true) // take this one away first
+	case len(st.Extra) == 1 && t.occ.Has(st.Extra[0]): // en passant
+		f.set(st.From, blue, false)
+		f.set(st.To, blue, true)
+		f.set(st.Extra[0], red, true)
+	case len(st.Extra) == 2 && !t.occ.Has(st.From) && t.occ.Has(st.To): // castling, king done
+		f.set(st.Extra[0], blue, false)
+		f.set(st.Extra[1], blue, true)
+	default:
+		f.set(st.From, blue, false)
+		f.set(st.To, blue, true)
+	}
+
+	// The player's own last move: a pawn being swapped for a queen, or a takeback.
+	theirs := touches(st.From, st.To, st.Extra)
+	if m := t.ownMove(); m != nil && moveTouches(*m)&theirs == 0 {
+		if t.occ.Has(m.From) {
+			before := t.line.At(t.line.Len() - 2).Occ()
+			mask := moveTouches(*m)
+			f.diff(t.occ&mask, before&mask)
+		} else if !t.occ.Has(m.To) {
+			f.set(m.To, green, false)
 		}
-	}
-	if st.Kind == StepUndo && st.Capture && (!t.occ.Has(st.From) || t.occ.Has(st.To)) {
-		f.set(st.From, green, true) // now bring the captured piece back
-	}
-	if t.Swap != nil && !t.occ.Has(*t.Swap) && st.touches()&t.Swap.Bit() == 0 {
-		f.set(*t.Swap, green, false) // the new queen goes here
 	}
 }
 
 func (t *turn) playerFrame(f *frame) {
+	if t.occ != t.Base && !t.Illegal {
+		if m := t.findMove(); m != nil { // waits for the button
+			f.setFX(m.To, white, protocol.FXBreathe)
+			return
+		}
+	}
 	if t.line.InCheck() {
 		f.set(t.line.King(t.line.Turn()), red, false)
-	}
-	if t.Hint != nil {
-		f.set(t.Hint.From, blue, true)
-		f.set(t.Hint.To, blue, true)
 	}
 	if t.Illegal {
 		f.diff(t.occ, t.Base)
@@ -124,26 +180,62 @@ func (t *turn) playerFrame(f *frame) {
 		return
 	}
 	legal := t.line.Legal()
+	switch {
+	case t.occ != t.Base || t.Hint != nil:
+	case t.line.InCheck():
+		king := t.line.King(t.line.Turn())
+		for _, m := range legal {
+			if m.From != king {
+				f.set(m.From, softYellow, false)
+			}
+		}
+	default:
+		for _, sq := range t.occ.Squares() {
+			if t.line.ColorAt(sq) == t.line.Turn() {
+				f.setFX(sq, yellow, protocol.FXGlow)
+			}
+		}
+	}
 	if m := t.halfDone(legal); m != nil {
 		// Castling: the rook's squares. En passant: the pawn to take away.
 		if m.Castle {
-			f.set(m.Extra[0], amber, false)
-			f.set(m.Extra[1], amber, true)
+			f.set(m.Extra[0], blue, false)
+			f.set(m.Extra[1], blue, true)
 		} else {
 			f.set(m.Extra[0], red, true)
 		}
 		return
 	}
-	if sq, ok := t.inHand(); ok {
-		f.set(sq, white, false)
-		if t.showsTargets() {
-			for _, m := range legal {
-				if m.From == sq {
-					f.set(m.To, green, false)
-				}
+	if sq, ok := t.inHand(); ok && !t.putDown(sq, legal) {
+		for _, m := range legal {
+			if m.From == sq {
+				f.set(m.To, green, false)
 			}
 		}
 	}
+	for _, sq := range (t.Missing &^ t.occ).Squares() {
+		f.set(sq, green, false)
+	}
+	if t.Hint != nil {
+		f.set(t.Hint.From, blue, !t.Hint.ShowTo)
+		if t.Hint.ShowTo {
+			f.set(t.Hint.To, blue, true)
+		}
+	}
+}
+
+// putDown reports whether the piece from sq stands somewhere else again. After a capture
+// only the events show that.
+func (t *turn) putDown(sq protocol.Square, legal []rules.Move) bool {
+	if t.occ&^t.Base != 0 {
+		return true
+	}
+	for _, m := range legal {
+		if m.From == sq && landed(t.events, sq, m.To) {
+			return true
+		}
+	}
+	return false
 }
 
 // inHand is the player's own piece that was picked up last and is still missing.
@@ -157,24 +249,6 @@ func (t *turn) inHand() (protocol.Square, bool) {
 	return 0, false
 }
 
-// showsTargets: legal squares light up for both players, or for the assisted side only.
-func (t *turn) showsTargets() bool {
-	return t.Game.Mode == ModeTwoPlayer || t.Game.Mode == ModeGrandparent && t.line.Turn() == t.Game.Side
-}
-
-func (t *turn) overFrame(f *frame) {
-	for _, c := range []string{rules.White, rules.Black} {
-		color := amber
-		switch t.Game.Loser {
-		case c:
-			color = red
-		case rules.Other(c):
-			color = green
-		}
-		f.set(t.line.King(c), color, true)
-	}
-}
-
 func (t *turn) gameInfo() *protocol.Game {
 	if t.Game == nil || t.Game.Result != "" {
 		return nil
@@ -183,5 +257,5 @@ func (t *turn) gameInfo() *protocol.Game {
 	if t.Game.Mode == ModeTwoPlayer {
 		side = t.line.Turn()
 	}
-	return &protocol.Game{ID: t.Game.ID, FEN: t.line.FEN(), Side: side, Mode: t.Game.Mode, Level: t.Game.Level}
+	return &protocol.Game{ID: t.Game.ID, FEN: t.line.FEN(), Side: side, Mode: t.Game.Mode, Level: t.Game.Level, Flip: t.Flip}
 }

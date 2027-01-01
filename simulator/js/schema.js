@@ -1,7 +1,7 @@
 // Minimal JSON Schema validator covering exactly the keywords used in docs/protocol/schema.
 // Kept dependency-free so the simulator runs without a build step.
 // Supported: type, enum, const, required, properties, additionalProperties(false),
-// items, maxItems, minLength, pattern, minimum, maximum, oneOf, not, $ref (file.json#/$defs/x).
+// items, minItems, maxItems, minLength, pattern, minimum, maximum, oneOf, not, $ref (file.json#/$defs/x).
 
 export const SCHEMA_FILES = ['common.json', 'hello.request.json', 'report.request.json', 'response.json', 'error.json'];
 
@@ -51,6 +51,7 @@ export class SchemaSet {
       if (s.maximum !== undefined && v > s.maximum) errors.push(`${path}: ${v} > ${s.maximum}`);
     }
     if (Array.isArray(v)) {
+      if (s.minItems !== undefined && v.length < s.minItems) errors.push(`${path}: fewer than ${s.minItems} items`);
       if (s.maxItems !== undefined && v.length > s.maxItems) errors.push(`${path}: more than ${s.maxItems} items`);
       if (s.items) v.forEach((item, i) => this.#check(s.items, item, `${path}[${i}]`, file, errors));
     }

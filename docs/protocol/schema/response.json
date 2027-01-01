@@ -5,7 +5,7 @@
   "type": "object",
   "required": ["state", "commit", "leds"],
   "properties": {
-    "state": {"enum": ["menu", "setup", "await_player", "opponent_thinking", "await_opponent_sync", "out_of_sync", "promotion_select", "game_over"]},
+    "state": {"enum": ["menu", "setup", "choose_side", "await_player", "opponent_thinking", "await_opponent_sync", "out_of_sync", "promotion_select", "game_over"]},
     "commit": {"type": "boolean"},
     "leds": {
       "type": "array",
@@ -16,7 +16,7 @@
         "properties": {
           "sq": {"$ref": "common.json#/$defs/square"},
           "c": {"$ref": "common.json#/$defs/color"},
-          "fx": {"enum": ["solid", "blink"]}
+          "fx": {"enum": ["solid", "blink", "breathe", "glow"]}
         },
         "additionalProperties": false
       }
@@ -30,7 +30,22 @@
         ]
       }
     },
-    "anim": {"enum": [null, "celebrate", "thinking"]},
+    "anim": {"enum": [null, "celebrate", "thinking", "ready", "start"]},
+    "trail": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "required": ["path", "c"],
+          "properties": {
+            "path": {"type": "array", "minItems": 2, "maxItems": 8, "items": {"$ref": "common.json#/$defs/square"}},
+            "c": {"$ref": "common.json#/$defs/color"},
+            "times": {"type": "integer", "minimum": 1}
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
     "poll_ms": {"type": ["integer", "null"], "minimum": 100},
     "game": {
       "oneOf": [
@@ -43,7 +58,8 @@
             "fen": {"type": "string"},
             "side": {"enum": ["w", "b"]},
             "mode": {"enum": ["vs_ai", "two_player", "grandparent"]},
-            "level": {"type": "integer", "minimum": 0}
+            "level": {"type": "integer", "minimum": 0},
+            "flip": {"type": "boolean"}
           }
         }
       ]

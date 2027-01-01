@@ -48,8 +48,14 @@ func (o Occ) Squares() []Square {
 	return out
 }
 
+// Rotate turns the board by 180 degrees: a1 becomes h8.
+func (o Occ) Rotate() Occ { return Occ(bits.Reverse64(uint64(o))) }
+
 // Square is a board square, a1 = 0 ... h8 = 63.
 type Square uint8
+
+// Rotate turns the board by 180 degrees: a1 becomes h8.
+func (s Square) Rotate() Square { return 63 - s }
 
 // Bit returns the occupancy bit of the square.
 func (s Square) Bit() Occ { return 1 << s }
@@ -82,6 +88,12 @@ type Event struct {
 	Op string `json:"op"`
 	T  int64  `json:"t,omitempty"`
 }
+
+// Buttons, as named in Input.Src.
+const (
+	ButtonConfirm = "clock"  // the white button
+	ButtonChoose  = "choose" // the black button
+)
 
 // Input is one button press or knob movement.
 type Input struct {
@@ -157,7 +169,7 @@ func (r *ReportRequest) Validate() error {
 	}
 	if in := r.Input; in != nil {
 		press := in.Event == "press" || in.Event == "long"
-		ok := (in.Src == "clock" && press) ||
+		ok := (in.Src == ButtonConfirm || in.Src == ButtonChoose) && press ||
 			(in.Src == "knob" && (press || in.Event == "rotate" && in.Delta != 0))
 		if !ok {
 			return fmt.Errorf("invalid input %s/%s", in.Src, in.Event)
@@ -173,6 +185,7 @@ type Response struct {
 	LEDs     []LED     `json:"leds"`
 	Voice    []Clip    `json:"voice,omitempty"`
 	Anim     string    `json:"anim,omitempty"`
+	Trail    *Trail    `json:"trail,omitempty"`
 	PollMS   int       `json:"poll_ms,omitempty"`
 	Game     *Game     `json:"game"`
 	Settings *Settings `json:"settings,omitempty"`
@@ -182,6 +195,7 @@ type Response struct {
 const (
 	StateMenu              = "menu"
 	StateSetup             = "setup"
+	StateChooseSide        = "choose_side"
 	StateAwaitPlayer       = "await_player"
 	StateOpponentThinking  = "opponent_thinking"
 	StateAwaitOpponentSync = "await_opponent_sync"
@@ -193,7 +207,24 @@ const (
 const (
 	AnimCelebrate = "celebrate"
 	AnimThinking  = "thinking"
+	AnimReady     = "ready"
+	AnimStart     = "start"
 )
+
+// LED effects. No effect means a steady light.
+const (
+	FXBlink   = "blink"
+	FXBreathe = "breathe" // slowly brighter and darker
+	FXGlow    = "glow"    // one soft second, then dark; again every 20 s
+)
+
+// Trail is a light that runs along some squares, on top of the LEDs.
+type Trail struct {
+	Path []Square `json:"path"`
+	C    string   `json:"c"`
+	// Times is how often it runs. 0 = for as long as this screen is shown.
+	Times int `json:"times,omitempty"`
+}
 
 // LED is one lit square of the frame.
 type LED struct {
@@ -215,6 +246,8 @@ type Game struct {
 	Side  string `json:"side"`
 	Mode  string `json:"mode"`
 	Level int    `json:"level"`
+	// Flip means that white stands on the far side: a1 of the FEN is the board's h8.
+	Flip bool `json:"flip,omitempty"`
 }
 
 // Settings are board settings stored by the firmware.
