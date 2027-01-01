@@ -19,7 +19,10 @@ export const OPPONENTS = {
   easy: { mode: 'vs_ai', level: 0 },
   strong: { mode: 'vs_ai', level: 1 },
   family: { mode: 'two_player', level: 0 },
+  two: { mode: 'free', level: 0 },
 };
+
+const DRAW = ['..####..', '.#....#.', '#.#..#.#', '#......#', '#.####.#', '#......#', '.#....#.', '..####..'];
 
 export const DEFAULT_CONFIG = {
   aiThinkMs: 300, // >= thinkThresholdMs -> opponent_thinking + poll_ms
@@ -32,16 +35,17 @@ export const DEFAULT_CONFIG = {
 
 function freshDb() {
   return {
-    v: 4,
+    v: 5,
     settings: { volume: 6, brightness: 40 },
     gameCounter: 0,
     opponent: 'easy',
     flip: false, // white stands on the far side: squares are turned on the way in and out
     announce: false,
-    phase: 'setup', // setup | side | play | over
+    phase: 'setup', // setup | side | play | over | free
     game: null, // {id, mode, level, side, moves: [uci], result, reason, loser}
     base: occToHex(0n), // last occupancy that matched the game (before step)
     step: null, // the opponent's move while the player still has to make it
+    swap: null, // square of a pawn that has to be exchanged for a queen
     thinking: null, // {readyAt, uci}
     stray: false,
     illegal: null, // LEDs after a rejected move
@@ -59,7 +63,7 @@ export class MockBackend {
    * @param {() => number} [opts.rand]
    */
   constructor({ db, config, now, rand } = {}) {
-    this.db = db?.v === 4 ? db : freshDb();
+    this.db = db?.v === 5 ? db : freshDb();
     this.config = { ...DEFAULT_CONFIG, ...(config || {}) };
     this.now = now || (() => Date.now());
     this.rand = rand || Math.random;
@@ -108,11 +112,14 @@ export class MockBackend {
     this.occ = this.#turned(occ);
     this.events = d.flip ? events.map((e) => ({ ...e, sq: turnSq(e.sq) })) : events;
     this.pressed = input?.src === 'clock'; this.chose = input?.src === 'choose';
-    this.out = { commit: false, sounds: [], anim: undefined, trail: undefined, poll: undefined };
+    this.out = { commit: false, sounds: [], anim: undefined, animAt: undefined, trail: undefined, poll: undefined };
     if (boot) {
       this.#newGame();
     } else {
-      if (this.#waiting() && this.#meetOpponent()) { /* started again */ } else if (d.phase === 'play') {
+      const switches = (OPPONENTS[d.opponent].mode === 'free') !== (d.phase === 'free');
+      if (this.#waiting() && switches) this.#newGame();
+      else if (d.phase === 'free') this.out.commit = true;
+      else if (this.#waiting() && this.#meetOpponent()) { /* started again */ } else if (d.phase === 'play') {
         if (this.chose && this.#waiting() && this.occ === this.#base()) {
           d.game.moves = [];
           this.#askSide();
@@ -160,7 +167,7 @@ export class MockBackend {
 
   /** The current occupancy matches the game. */
   #settled() {
-    Object.assign(this.db, { base: occToHex(this.occ), step: null, thinking: null, stray: false, illegal: null, hint: null });
+    Object.assign(this.db, { base: occToHex(this.occ), step: null, swap: null, thinking: null, stray: false, illegal: null, hint: null });
     this.out.commit = true;
   }
 
@@ -168,6 +175,13 @@ export class MockBackend {
 
   #newGame() {
     const d = this.db;
+    if (OPPONENTS[d.opponent].mode === 'free') {
+      if (d.announce) this.#sound('opponent_family'); // has no sound of its own
+      Object.assign(d, { announce: false, phase: 'free', game: null });
+      this.#setFlip(false);
+      this.#settled();
+      return;
+    }
     d.gameCounter += 1;
     const day = new Date(this.now()).toISOString().slice(0, 10).replaceAll('-', '');
     d.game = { id: `g_${day}_${String(d.gameCounter).padStart(2, '0')}`, moves: [], result: '' };
@@ -219,8 +233,33 @@ export class MockBackend {
 
   // ---------------------------------------------------------------- play
 
+  /** The sensors cannot tell a queen from a pawn: one piece up and one down is enough. */
+  #startSwap(sq) {
+    this.db.swap = sq;
+    this.#sound('promote_queen');
+    this.out.anim = 'promote'; this.out.animAt = sq;
+  }
+
+  /** True while the pawn still has to be exchanged. */
+  #awaitSwap() {
+    const d = this.db;
+    const there = this.occ === this.#base();
+    if (there ? !this.pressed && this.#lastIndex(d.swap, 'lift') < 0 : occToHex(this.#base() & ~this.occ) === occToHex(occFromSquares([d.swap])) && !(this.occ & ~this.#base())) {
+      if (this.chose) this.#sound('promote_queen');
+      return true;
+    }
+    d.swap = null;
+    if (!there) return false;
+    this.#settled();
+    this.pressed = false;
+    if (!this.#opponentToMove()) this.#playerTurn(this.#position());
+    this.#advance();
+    return true;
+  }
+
   #onPlay() {
     const d = this.db;
+    if (d.swap && this.#awaitSwap()) return;
     const base = this.#base();
     const mine = !d.step && !this.#opponentToMove();
     const move = mine && this.occ !== base ? this.#findMove() : null;
@@ -264,6 +303,8 @@ export class MockBackend {
     if (d.step) {
       if (!this.#stepDone()) { this.#checkStray(); return; }
       this.#settled();
+      const last = d.game.moves.at(-1);
+      if (last[4] && !this.#position().isGameOver()) { this.#startSwap(last.slice(2, 4)); return; }
     }
     const chess = this.#position();
     if (chess.isGameOver()) { this.#endGame(chess); return; }
@@ -297,7 +338,6 @@ export class MockBackend {
     if (mv.flags.includes('e')) extra.push(mv.to[0] + rank);
     d.step = { from: mv.from, to: mv.to, extra, capture: mv.flags.includes('c'), expected: occToHex(occFromChess(chess)) };
     this.#playStep();
-    if (mv.promotion) this.#sound('promote_queen');
   }
 
   #lastIndex(sq, op) { return this.events.findLastIndex((e) => e.sq === sq && e.op === op); }
@@ -328,9 +368,16 @@ export class MockBackend {
   #victim() { const s = this.db.step; return s.capture && this.#lastIndex(s.to, 'lift') < 0; }
   #playStep() { this.#soundWho(this.#victim() ? 'opponent_captures' : 'opponent_moved'); }
 
+  /** The player at the board is next. In check a red ring closes on the king. */
   #playerTurn(chess) {
     if (!chess.inCheck()) { this.#soundWho('your_turn'); return; }
     this.#soundWho('check');
+    this.out.anim = 'check';
+    this.out.animAt = chess.findPiece({ type: 'k', color: chess.turn() })[0];
+  }
+
+  /** Why a move was refused: who attacks the king. */
+  #showAttacker(chess) {
     const king = chess.findPiece({ type: 'k', color: chess.turn() })[0];
     const from = chess.attackers(king, chess.turn() === 'w' ? 'b' : 'w')[0];
     this.out.trail = { path: squarePath(from, king), c: C.RED, times: 2 };
@@ -339,7 +386,7 @@ export class MockBackend {
   /** Shows a move again: the one about to be confirmed, or the last one. */
   #replay() {
     const d = this.db;
-    if (d.step || d.illegal || d.game.result === 'win') return;
+    if (d.step || d.swap || d.illegal || d.game.result === 'win') return;
     let m = null; let c = C.BLUE;
     if (this.occ !== this.#base()) { m = this.#findMove(); c = C.WHITE; } else if (d.game.moves.length && (d.phase === 'over' || !this.#opponentToMove())) m = fromUci(d.game.moves.at(-1));
     if (m) this.out.trail = { path: squarePath(m.from, m.to), c, times: 2 };
@@ -367,8 +414,9 @@ export class MockBackend {
     const chess = this.#position();
     if (!chess.isGameOver()) {
       if (mv.captured) this.#soundWho('player_captures');
-      if (mv.promotion) this.#sound('promote_queen');
+      if (mv.promotion) this.#startSwap(mv.to);
       if (chess.inCheck() && this.#opponentToMove()) this.#soundWho('player_checks');
+      if (mv.promotion) return;
     }
     this.#advance(true);
   }
@@ -381,6 +429,7 @@ export class MockBackend {
     if (!wrong.length) return; // the piece is still in hand
     this.db.illegal = [...diff(this.occ, base), ...wrong.map((sq) => ({ sq, c: C.RED, fx: 'blink' }))];
     this.#sound('illegal_move');
+    if (this.#position().inCheck()) { this.#showAttacker(this.#position()); this.#soundWho('check'); }
   }
 
   /** First press: which piece. Second press: also where to. */
@@ -417,9 +466,11 @@ export class MockBackend {
 
   #state() {
     const d = this.db;
+    if (d.phase === 'free') return 'free_play';
     if (d.phase === 'setup') return 'setup';
     if (d.phase === 'side') return 'choose_side';
     if (d.phase === 'over') return 'game_over';
+    if (d.swap) return 'promote';
     if (d.step) return d.stray ? 'out_of_sync' : 'await_opponent_sync';
     return this.#opponentToMove() ? 'opponent_thinking' : 'await_player';
   }
@@ -430,8 +481,14 @@ export class MockBackend {
     if (state === 'out_of_sync') return diff(this.occ, occFromHex(d.step.expected));
     const leds = [];
     if (state === 'choose_side') return SQUARES.filter((sq) => sq[1] <= '2').map((sq) => ({ sq, c: C.WHITE }));
-    if (state === 'game_over' && d.game.result === 'win') {
-      const lit = SQUARES.filter((sq) => SMILE[8 - Number(sq[1])]['abcdefgh'.indexOf(sq[0])] === '#');
+    if (state === 'promote') return [occHas(this.occ, d.swap) ? { sq: d.swap, c: C.RED, fx: 'blink' } : { sq: d.swap, c: C.GREEN }];
+    if (state === 'game_over' && d.game.result === 'win' && d.game.mode === 'two_player') { // whose pieces have won?
+      for (const p of this.#position().board().flat()) if (p && p.color !== d.game.loser) put(leds, { sq: p.square, c: C.YELLOW });
+      return [...leds, { sq: this.#position().findPiece({ type: 'k', color: d.game.loser })[0], c: C.RED }];
+    }
+    if (state === 'game_over' && !d.game.loser || state === 'game_over' && d.game.result === 'win') {
+      const face = d.game.loser ? SMILE : DRAW;
+      const lit = SQUARES.filter((sq) => face[8 - Number(sq[1])]['abcdefgh'.indexOf(sq[0])] === '#');
       return lit.map((sq) => ({ sq: d.flip ? turnSq(sq) : sq, c: C.YELLOW })); // upright for the player
     }
     if (state === 'game_over' && d.game.loser) return [{ sq: this.#position().findPiece({ type: 'k', color: d.game.loser })[0], c: C.RED }];
@@ -479,6 +536,7 @@ export class MockBackend {
     if (trail) r.trail = { ...trail, path: trail.path.map(turn) };
     if (this.out.sounds.length) r.voice = this.out.sounds;
     if (this.out.anim) r.anim = this.out.anim;
+    if (this.out.animAt) r.anim_at = turn(this.out.animAt);
     const poll = this.out.poll || (this.#waiting() ? this.config.waitPollMs : 0);
     if (poll) r.poll_ms = poll;
     r.game = null;

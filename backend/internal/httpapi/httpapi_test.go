@@ -162,6 +162,7 @@ func TestSpecialMoves(t *testing.T) {
 				if got := b.moves(); !strings.HasSuffix(got, m) {
 					t.Fatalf("%s not accepted, game is %q, %v", m, got, b.sounds())
 				}
+				b.swap()
 				b.wantSame()
 			}
 		})
@@ -250,7 +251,7 @@ func TestSounds(t *testing.T) {
 	b.press()
 	b.want("await_opponent_sync", "player_captures", "player_checks", "opponent_captures")
 
-	// The computer gives check: the sound comes with the red light, once its move is made.
+	// The computer gives check: the sound comes with the red ring, once its move is made.
 	b = newBoard(t)
 	b.start("beginner", "white")
 	b.playVsAI("f2f4 e7e5")
@@ -261,8 +262,8 @@ func TestSounds(t *testing.T) {
 	b.move("d8h4")
 	b.report(nil)
 	b.want("await_player", "check")
-	if b.trail() != "h4 g3 f2 e1 #FF0000 x2" {
-		t.Error(b.trail())
+	if b.anim() != "check e1" {
+		t.Error(b.anim())
 	}
 }
 
@@ -276,12 +277,15 @@ func TestCheck(t *testing.T) {
 	if b.led("e8") != "#FF0000" {
 		t.Errorf("king not lit: %v", b.last.LEDs)
 	}
-	if b.trail() != "h5 g6 f7 e8 #FF0000 x2" || len(b.last.LEDs) != 2 || b.led("g7") != "#664C00" {
+	if b.anim() != "check e8" || b.trail() != "" || len(b.last.LEDs) != 2 || b.led("g7") != "#664C00" {
 		t.Errorf("attack and rescue not shown: %s", b.raw)
 	}
 	b.move("a7a6")
 	b.press()
 	b.want("await_player", "illegal_move", "check")
+	if b.trail() != "h5 g6 f7 e8 #FF0000 x2" { // why it was refused
+		t.Errorf("attack not shown: %s", b.raw)
+	}
 	b.move("a6a7")
 	b.move("g7g6")
 	b.press()
@@ -459,16 +463,20 @@ func TestPromotionSwapIsNotOutOfSync(t *testing.T) {
 	b.lift("b8") // axb8=Q, placing the pawn first
 	b.place("b8", b.lift("a7"))
 	b.press()
-	b.want("await_opponent_sync", "player_captures", "promote_queen", "opponent_moved")
+	b.want("promote", "player_captures", "promote_queen")
+	b.quickPress() // pressed twice: not a reason to go on
+	b.want("promote")
+	b.choose()
+	b.want("promote", "promote_queen")
 	b.lift("b8")
 	b.report(nil)
-	b.want("await_opponent_sync")
+	b.want("promote")
 	if b.led("b8") != ledGreen {
 		t.Errorf("no light where the queen goes: %v", b.last.LEDs)
 	}
 	b.place("b8", chess.WhiteQueen)
 	b.report(nil)
-	b.want("await_opponent_sync")
+	b.want("await_opponent_sync", "opponent_moved")
 	b.move("g8f6")
 	b.report(nil)
 	b.want("await_player", "your_turn")
@@ -484,7 +492,7 @@ func TestPromotedPieceIsCapturedAfterTheSwap(t *testing.T) {
 	b.place("b8", b.lift("a7"))
 	b.press()
 	b.lift("b8")
-	b.place("b8", chess.WhiteQueen) // the swap must not count as the capture
+	b.place("b8", chess.WhiteQueen) // both in one report, and not the capture that follows
 	b.report(nil)
 	r := b.lift("a8")
 	b.report(nil)
@@ -620,6 +628,7 @@ func TestTakeback(t *testing.T) {
 					b.lift("d5")
 				}
 				b.press()
+				b.swap()
 			}
 			for i := len(played) - 1; i >= 0; i-- {
 				b.back(played[i])
@@ -1025,7 +1034,7 @@ func TestCardPage(t *testing.T) {
 
 func TestParseCards(t *testing.T) {
 	cards, err := ParseCards(NewCards("nephew-01"))
-	if err != nil || len(cards) != 4 {
+	if err != nil || len(cards) != 5 {
 		t.Fatal(cards, err)
 	}
 	code := strings.Repeat("x", 24)
@@ -1049,6 +1058,81 @@ func TestDraws(t *testing.T) {
 	if r := b.state().Game.Reason; r != rules.Repetition {
 		t.Error(r)
 	}
+	if len(b.last.LEDs) == 0 || b.led("c4") != "#FFBE00" || b.led("b8") != "" {
+		t.Errorf("no face: %s", b.raw)
+	}
+}
+
+// Without words the board has to show who won.
+func TestFamilyWinner(t *testing.T) {
+	b := newBoard(t)
+	b.start("family", "black")
+	b.play("f2f3 e7e5 g2g4 d8h4")
+	b.want("game_over", "win")
+	if b.last.Anim != "celebrate" || b.led("e1") != "#FF0000" || b.led("h4") != "#FFBE00" || b.led("a2") != "" || len(b.last.LEDs) != 17 {
+		t.Errorf("%s", b.raw)
+	}
+}
+
+func TestPromotionWithoutASpareQueen(t *testing.T) {
+	b := newBoard(t)
+	b.ai.moves = strings.Fields("a2a4 a4b5 b5a6 a6b7 b7a8q")
+	b.start("easy", "black")
+	for i, m := range strings.Fields("b7b5 a7a6 c8b7 g8f6") {
+		b.move(strings.Fields("a2a4 a4b5 b5a6 a6b7")[i])
+		b.report(nil)
+		b.want("await_player", "your_turn")
+		b.move(m)
+		b.press()
+	}
+	b.move("b7a8") // the pawn stays a pawn
+	b.report(nil)
+	b.want("promote", "promote_queen")
+	b.report(nil)
+	b.want("promote")
+	b.now = b.now.Add(4 * time.Second)
+	b.press()
+	b.want("await_player", "your_turn")
+}
+
+// Two people who know the rules: the board plays on its own, we only wait for a card.
+func TestFreePlay(t *testing.T) {
+	b := newBoard(t)
+	b.tap("two")
+	b.hello(protocol.ReasonBoot)
+	b.want("free_play", "opponent_family")
+	b.move("e2e5") // nobody judges
+	b.report(nil)
+	b.want("free_play")
+	if !b.last.Commit || len(b.last.LEDs) != 0 || b.last.Game != nil || b.last.PollMS != 2000 {
+		t.Errorf("%s", b.raw)
+	}
+	b.press()
+	b.choose()
+	b.want("free_play")
+	b.hello(protocol.ReasonResync)
+	b.want("free_play")
+
+	// Another card starts a judged game at once.
+	if a := b.tap("easy"); a != "now" {
+		t.Error(a)
+	}
+	b.report(nil)
+	b.want("setup", "opponent_easy")
+	b.pieces = startPieces()
+	b.report(nil)
+	b.begin("white")
+	b.playVsAI("e2e4 e7e5")
+
+	// In a running game the card waits for the next one, also after the game was won.
+	if a := b.tap("two"); a != "next_game" {
+		t.Error(a)
+	}
+	b.report(nil)
+	b.want("await_player")
+	b.pieces = startPieces()
+	b.report(nil)
+	b.want("free_play", "opponent_family")
 }
 
 func TestResyncStaysOnTheSameScreen(t *testing.T) {
@@ -1241,6 +1325,7 @@ func (b *board) randomTurn() {
 	if b.last.State == "menu" || !slices.Contains(b.state().Game.Moves[l.Len():], uci) {
 		b.t.Fatalf("%s not accepted after %q\n%s", uci, l.SAN(), b.raw)
 	}
+	b.swap()
 }
 
 // move1 moves one piece without knowing about castling.
@@ -1260,6 +1345,7 @@ func (b *board) copyOpponentMove() {
 	}
 	b.move(uci)
 	b.report(nil)
+	b.swap()
 }
 
 // undoRandom takes back one or two turns.
@@ -1271,6 +1357,16 @@ func (b *board) undoRandom(l *rules.Line) {
 	}
 	if l.Len() < n+2 {
 		return
+	}
+	// The sensors only see where pieces stand: if a legal move leads to the same squares, the
+	// board rightly waits for the button instead.
+	goal := l.At(l.Len() - n)
+	for k := l.Len() - n + 1; k <= l.Len(); k++ {
+		for _, m := range l.At(k).Legal() {
+			if l.At(k).After(m) == goal.Occ() {
+				return
+			}
+		}
 	}
 	moves := slices.Clone(b.state().Game.Moves)
 	want := strings.Join(moves[:l.Len()-n], " ")

@@ -300,3 +300,44 @@ test('the catalog and the sound files are the same list', () => {
     assert.deepEqual(files, keys.filter((k) => !computerOnly.test(k)));
   }
 });
+
+test('promotion: the pawn is exchanged before the game goes on', () => {
+  const be = new MockBackend();
+  be.useCard('family');
+  const b = new Board(be, START);
+  b.start();
+  for (const m of 'a2a4 b7b5 a4b5 a7a6 b5a6 c8b7 a6b7 g8f6 b7a8'.split(' ')) b.move(m.slice(0, 2), m.slice(2)).press();
+  assert.equal(b.last.state, 'promote');
+  assert.equal(b.last.anim_at, 'a8');
+  assert.deepEqual(b.last.leds, [{ sq: 'a8', c: '#FF0000', fx: 'blink' }]);
+  assert.deepEqual(b.lift('a8').report().body.leds, [{ sq: 'a8', c: '#00FF00' }]);
+  assert.equal(b.place('a8').report().body.state, 'await_player');
+});
+
+test('two players: the winner\'s pieces light up, a draw shows a face', () => {
+  const be = new MockBackend();
+  be.useCard('family');
+  const b = new Board(be, START);
+  b.start();
+  for (const m of 'f2f3 e7e5 g2g4 d8h4'.split(' ')) b.move(m.slice(0, 2), m.slice(2)).press();
+  assert.equal(b.last.anim, 'celebrate');
+  assert.equal(b.last.leds.filter((l) => l.c === '#FFBE00').length, 16);
+  assert.deepEqual(b.last.leds.at(-1), { sq: 'e1', c: '#FF0000' });
+  b.occ = new Set(START); b.events = []; b.report(); b.press();
+  for (const m of 'g1f3 g8f6 f3g1 f6g8 g1f3 g8f6 f3g1 f6g8'.split(' ')) b.move(m.slice(0, 2), m.slice(2)).press();
+  assert.equal(b.last.state, 'game_over');
+  assert.equal(b.last.leds.length, 26);
+});
+
+test('free play: no lights from the backend, another card ends it', () => {
+  const be = new MockBackend();
+  be.useCard('two');
+  const b = new Board(be, START);
+  let r = b.hello();
+  assert.equal(r.body.state, 'free_play');
+  assert.deepEqual(sounds(r), ['opponent_family']);
+  r = b.move('e2', 'e5').press();
+  assert.deepEqual([r.body.state, r.body.leds, r.body.game, r.body.commit], ['free_play', [], null, true]);
+  assert.equal(be.useCard('easy'), 'now');
+  assert.equal(b.report().body.state, 'setup');
+});

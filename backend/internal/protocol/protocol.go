@@ -180,11 +180,13 @@ func (r *ReportRequest) Validate() error {
 
 // Response is the 200 body of /hello and /report.
 type Response struct {
-	State    string    `json:"state"`
-	Commit   bool      `json:"commit"`
-	LEDs     []LED     `json:"leds"`
-	Voice    []Clip    `json:"voice,omitempty"`
-	Anim     string    `json:"anim,omitempty"`
+	State  string `json:"state"`
+	Commit bool   `json:"commit"`
+	LEDs   []LED  `json:"leds"`
+	Voice  []Clip `json:"voice,omitempty"`
+	Anim   string `json:"anim,omitempty"`
+	// AnimAt is the square that AnimCheck and AnimPromote are about.
+	AnimAt   *Square   `json:"anim_at,omitempty"`
 	Trail    *Trail    `json:"trail,omitempty"`
 	PollMS   int       `json:"poll_ms,omitempty"`
 	Game     *Game     `json:"game"`
@@ -200,7 +202,9 @@ const (
 	StateOpponentThinking  = "opponent_thinking"
 	StateAwaitOpponentSync = "await_opponent_sync"
 	StateOutOfSync         = "out_of_sync"
+	StatePromote           = "promote"
 	StateGameOver          = "game_over"
+	StateFreePlay          = "free_play"
 )
 
 // Built-in firmware animations.
@@ -209,6 +213,8 @@ const (
 	AnimThinking  = "thinking"
 	AnimReady     = "ready"
 	AnimStart     = "start"
+	AnimCheck     = "check"
+	AnimPromote   = "promote"
 )
 
 // LED effects. No effect means a steady light.

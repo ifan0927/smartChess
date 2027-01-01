@@ -4,6 +4,8 @@ import { MockBackend, DEFAULT_CONFIG } from './mock/backend.js';
 import { MockTransport, HttpTransport } from './transport.js';
 import { SoundPlayer, parseSoundCatalog } from './sound.js';
 import { loadSchemas, schemaFor } from './schema.js';
+import { currentLights } from './lights.js';
+import { PLACE, dimming } from './effects.js';
 import { SQUARES, FILES, startPieces, turnSq } from './occ.js';
 
 const $ = (id) => document.getElementById(id);
@@ -383,7 +385,7 @@ async function refreshGame() {
   renderGame();
 }
 
-const MODES = { vs_ai: '跟電腦下', two_player: '跟家人下' };
+const MODES = { vs_ai: '跟電腦下', two_player: '一起學' };
 const LEVELS = ['簡單', '厲害', '新手'];
 const REASONS = {
   checkmate: '將死', stalemate: '逼和', insufficient_material: '子力不足', threefold_repetition: '同一局面出現三次',
@@ -392,8 +394,9 @@ const REASONS = {
 
 function guidance() {
   if (!fw.powered) return '棋盤關機中。';
-  if (fw.status === 'offline') return '連不上後端，每 15 秒會自動再試一次。';
   if (fw.status === 'halted') return '後端拒絕連線（token 或協定版本不對）。';
+  if (fw.free) return `雙人模式：自己下，不用按鍵，棋盤也不判斷對錯。黑鍵換放下的燈光（現在是${PLACE[fw.placeFx].name}），下完按白鍵慶祝。`;
+  if (fw.status === 'offline') return '連不上後端，每 15 秒會自動再試一次。';
   const g = fw.frame.game;
   const turn = g ? PIECE_NAMES[g.fen.split(' ')[1]] : '';
   switch (fw.frame.state) {
@@ -407,6 +410,7 @@ function guidance() {
     }
     case 'opponent_thinking': return '電腦思考中…';
     case 'await_opponent_sync': return '幫電腦走棋：閃紅燈的棋子先拿走，再把藍燈的棋子移到閃爍的格子，不用按鍵。想收回自己剛才那步，把它放回原位就好。';
+    case 'promote': return '兵走到底了，換成皇后：拿走閃紅燈的兵，再放上盒子裡的皇后。沒有多的皇后就按白鍵。';
     case 'out_of_sync': return '有棋子跑掉了：綠燈要放棋子，紅燈要拿走。擺好還沒過就按白鍵。';
     case 'game_over': return '這盤結束了。把棋子擺回開局的位置就是新的一盤。';
     default: return '連線中…';
@@ -452,55 +456,14 @@ buildBoard();
 
 setInterval(() => renderLeds(), 50);
 
-const RING = ['c3', 'd3', 'e3', 'f3', 'f4', 'f5', 'f6', 'e6', 'd6', 'c6', 'c5', 'c4'];
-const TRAIL_MS = 1500; // the light runs for 1 s, then rests
-const GLOW_MS = 1200;
-const GLOW_EVERY_MS = 20000;
-
-/** LEDs right now as {square: [color, level 0-1]}: what the firmware does with a frame. */
-function currentLeds() {
-  const { anim, trail, leds } = fw.frame;
-  const now = performance.now();
-  const out = {};
-  const t = now - (fw.animAt || 0);
-  if (anim === 'thinking') {
-    for (let k = 0; k < 4; k++) out[RING[(Math.floor(now / 90) + 12 - k) % 12]] = ['#0080FF', 1 - k * 0.24];
-  } else if (anim === 'ready') { // the squares with pieces flash three times
-    if (Math.floor(t / 280) % 2 === 0) for (const sq of fw.sensed) out[sq] = ['#FFFFFF', 1];
-  } else if (anim === 'start') { // a green wave away from the player
-    for (const sq of SQUARES) { const d = t / 130 - Number(sq[1]) + 1; if (d > 0 && d < 4) out[sq] = ['#00FF00', 1 - d / 4]; }
-  } else if (anim === 'celebrate') {
-    for (const sq of SQUARES) out[sq] = [`hsl(${((FILES.indexOf(sq[0]) + Number(sq[1])) * 24 + t / 5) % 360} 100% 55%)`, 1];
-  }
-  if (anim) return out;
-
-  const age = now - (fw.ledsAt || 0);
-  for (const l of leds || []) {
-    let level = 1;
-    if (l.fx === 'blink') level = Math.floor(age / 400) % 2 ? 0 : 1;
-    if (l.fx === 'breathe') level = 0.75 + 0.25 * Math.cos(age / 260);
-    if (l.fx === 'glow') level = age % GLOW_EVERY_MS < GLOW_MS ? 0.75 * Math.sin((Math.PI * (age % GLOW_EVERY_MS)) / GLOW_MS) : 0;
-    if (level > 0.02) out[l.sq] = [l.c, level];
-  }
-  // Just lifted, no answer yet: the firmware lights the square itself (protocol §8).
-  for (const sq of fw.lifted?.keys() || []) {
-    const l = (leds || []).find((x) => x.sq === sq);
-    if (!l || l.fx === 'glow') out[sq] = ['#664C00', 1];
-  }
-  const run = now - (fw.trailAt || 0);
-  if (trail && (!trail.times || run < trail.times * TRAIL_MS)) {
-    const head = ((run % TRAIL_MS) / 1000) * trail.path.length;
-    if (run % TRAIL_MS < 1000) trail.path.forEach((sq, i) => { const d = head - i; if (d > 0) out[sq] = [trail.c, d < 1.5 ? 1 : 0.35]; });
-  }
-  return out;
-}
-
 const shownLeds = {};
 function renderLeds() {
-  const leds = currentLeds();
-  const b = 0.3 + 0.7 * ((fw.settings?.brightness ?? 40) / 100);
+  const lights = currentLights(fw);
+  const b = (0.3 + 0.7 * ((fw.settings?.brightness ?? 40) / 100)) * dimming(lights);
   for (const sq of SQUARES) {
-    const [c, level] = leds[sq] || ['', 0];
+    const rgb = lights[sq];
+    const level = rgb ? Math.max(...rgb) / 255 : 0;
+    const c = rgb ? `rgb(${rgb.map((v) => Math.round(v / level)).join()})` : '';
     const key = `${c} ${(level * b).toFixed(2)}`;
     if (shownLeds[sq] === key) continue;
     shownLeds[sq] = key;

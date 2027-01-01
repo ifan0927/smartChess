@@ -117,6 +117,32 @@ static void test_retry_same_body(void)
     CHECK(poll() && has("\"seq\":2"));
 }
 
+static void send_and_answer(const char *body)
+{
+    board_link_input(&link, BOARD_INPUT_CONFIRM);
+    CHECK(poll());
+    answer(200, body);
+}
+
+// Two people playing freely do not need a network: no sound about it.
+static void test_offline_in_free_play(void)
+{
+    go_online();
+    send_and_answer("{\"state\":\"free_play\",\"commit\":true,\"leds\":[]}");
+    CHECK(link.view.free_play);
+    uint32_t sounds = link.view.sound_rev;
+    board_link_set_occ(&link, BOARD_LINK_START_OCC & ~SQ("e2"), now);
+    CHECK(poll());
+    while (link.mode == BOARD_LINK_ONLINE) {
+        now += 300;
+        answer(0, NULL);
+        while (link.mode == BOARD_LINK_ONLINE && !poll()) {
+            now += 10;
+        }
+    }
+    CHECK(link.view.sound_rev == sounds && link.view.free_play);
+}
+
 static void test_offline_and_back(void)
 {
     go_online();
@@ -299,13 +325,6 @@ static void test_lifted_square_lights_at_once(void)
     CHECK(!local_light("a1") && link.event_count > 0);
 }
 
-static void send_and_answer(const char *body)
-{
-    board_link_input(&link, BOARD_INPUT_CONFIRM);
-    CHECK(poll());
-    answer(200, body);
-}
-
 static void test_light_effects(void)
 {
 #define LEDS_A "\"leds\":[{\"sq\":\"a1\",\"c\":\"#FFFFFF\",\"fx\":\"breathe\"},{\"sq\":\"b1\",\"c\":\"#FFFFFF\",\"fx\":\"sparkle\"}]"
@@ -329,6 +348,10 @@ static void test_light_effects(void)
     CHECK(board_link_anim(&link, now) == BOARD_ANIM_START);
     send_and_answer(HEAD "\"leds\":[]}");
     CHECK(board_link_anim(&link, now) == BOARD_ANIM_NONE);
+    send_and_answer(HEAD "\"leds\":[],\"anim\":\"check\",\"anim_at\":\"e1\"}");
+    CHECK(board_link_anim(&link, now) == BOARD_ANIM_CHECK && link.view.anim_at == board_square_parse("e1"));
+    now += 1200;
+    CHECK(board_link_anim(&link, now) == BOARD_ANIM_NONE && !link.view.free_play);
     // A trail without "times" belongs to the screen.
     send_and_answer(HEAD "\"leds\":[],\"trail\":{\"path\":[\"e2\",\"e4\"],\"c\":\"#0080FF\"}}");
     now += 60000;
@@ -448,6 +471,7 @@ int main(int argc, char **argv)
     test_events_have_distinct_times();
     test_retry_same_body();
     test_offline_and_back();
+    test_offline_in_free_play();
     test_offline_boot();
     test_network_up_skips_backoff();
     test_client_errors();

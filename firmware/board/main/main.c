@@ -54,7 +54,7 @@ static const char *const fx_marks[] = {"", "*", "~", "+"};
 
 static void print_lights(int64_t now)
 {
-    static const char *const anims[] = {"", "thinking", "ready", "start", "celebrate"};
+    static const char *const anims[] = {"", "thinking", "ready", "start", "celebrate", "check", "promote"};
     char name[3];
     printf("state=%s leds=", board.view.state);
     const char *sep = "";

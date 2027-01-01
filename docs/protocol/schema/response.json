@@ -5,7 +5,7 @@
   "type": "object",
   "required": ["state", "commit", "leds"],
   "properties": {
-    "state": {"enum": ["menu", "setup", "choose_side", "await_player", "opponent_thinking", "await_opponent_sync", "out_of_sync", "promotion_select", "game_over"]},
+    "state": {"enum": ["menu", "setup", "choose_side", "await_player", "opponent_thinking", "await_opponent_sync", "out_of_sync", "promotion_select", "promote", "game_over", "free_play"]},
     "commit": {"type": "boolean"},
     "leds": {
       "type": "array",
@@ -26,7 +26,8 @@
       "description": "Sounds, see sounds.md",
       "items": {"type": "object", "required": ["sys"], "properties": {"sys": {"type": "string", "pattern": "^[a-z0-9_]+$"}}, "additionalProperties": false}
     },
-    "anim": {"enum": [null, "celebrate", "thinking", "ready", "start"]},
+    "anim": {"enum": [null, "celebrate", "thinking", "ready", "start", "check", "promote"]},
+    "anim_at": {"$ref": "common.json#/$defs/square"},
     "trail": {
       "oneOf": [
         {"type": "null"},

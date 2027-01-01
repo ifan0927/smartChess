@@ -23,6 +23,14 @@
   - I-Fan picked the chimes set at the low pitch, made from CC0 recordings (`firmware/board/sounds/`).
     The same set five semitones higher is included in case the speaker is too weak.
   - Plain WAV data in a flash partition of its own (about 3.5 MB), read in place: no decoder and no file system.
+- Lights (I-Fan, 2027-01-01, picked in a demo with 28 effects): lift = closing ring, place = cross, capture =
+  splinters, check = ring closing on the king, thinking = circle, win = fireworks and a smile, start = two
+  armies meet, power-on = sunrise, idle = fireflies. Table: `led-colors.md`; formulas: `simulator/js/effects.js`.
+  - Chosen by Claude to replace words, pending review: crown + exchange for a promotion, face with a straight mouth
+    for a draw, the winner's pieces in a two-player game, Wi-Fi sign, exclamation mark.
+  - Decoration is purple or pink, which mean nothing, and never covers a light that means something.
+- Two-player card `two` (**proposed 2027-01-01, not confirmed by I-Fan**): no press per move, no judging, effects
+  only, made by the board itself. The `family` card stays for learning together. Protocol §8.9. To undo it: remove the card.
 - Offline: every response carries the current `game` so the board can take over locally;
   an offline game is not merged back mid-game in v1.
 - Square size 40 mm; skip the breadboard experiment and test on the first sensor strip PCB (2026-12-25).
@@ -62,10 +70,16 @@
 
 ## Open
 - [ ] Sound: listen on the real speaker, choose between `low` and `mid`, set the volume.
-- [ ] Lights that replace words: promotion, draw, lost network, "get an adult", the red line again after a
-  move refused because of check, who won a two-player game. Each already has its sound.
-- [ ] Firmware, lights: `trail`, `fx` `breathe` / `glow`, `anim` `ready` / `start` (protocol §5). Until then
-  it shows the plain `leds`, which are enough to play.
+- [ ] Firmware, lights. The main firmware only prints the lights so far; `board_link` already parses `leds`, `fx`,
+  `trail`, `anim`, `anim_at` and free play. Still to do, in this order:
+  1. Drive the strips from the main firmware (the driver exists in the strip test). Plain `leds` are enough to play.
+  2. A frame loop (about 30 per second) next to the sensor scan. Measure how long it takes to send 64 LEDs.
+  3. `fx` and `trail` (`simulator/js/lights.js`), then the `anim` values and the board's own effects
+     (`simulator/js/effects.js` in C; the host test can compare both). Keep `strip_render()` and its 1.2 A limit.
+  4. Which light wins, capture detection, no effect for a piece put back (protocol §8.8).
+  5. Free play: buttons, start position, sounds, state in NVS (protocol §8.9).
+  6. Idle after 5 and 30 minutes, Wi-Fi sign and exclamation mark.
+  7. On the real board: purple and pink through the wood, brightness, dots beside the pieces.
 - [ ] Network delay. Every light after a lift comes from the backend: 80 ms debounce + one round trip.
   The backend itself needs 2–4 ms for it (measured locally, without Firestore); the round trip from
   the nephew's home is unknown. PR 8 already reuses the HTTPS connection. Proposed, in this order:
@@ -74,8 +88,6 @@
   2. If it still feels slow: the response at the start of a turn also carries the legal squares of
      every piece (`"legal":{"e2":["e3","e4"]}`, below 1 KB in normal positions), and the firmware lights them
      without asking. The backend's next response stays the authority.
-- [ ] Firmware: dim the LEDs when nobody plays (proposed: dim after 5 min, off after 30 min, back at
-  the first touch, the game stays). Do it when the main firmware drives the strip LEDs.
 - [ ] Offline engine + rules library on the ESP32
 - [ ] Confirm the move to k0s, then deploy and measure memory and the round trip from a real board.
 - [ ] Opponents: compare the Maia model with the official file, tune the steps with the nephew.

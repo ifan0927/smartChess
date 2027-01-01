@@ -37,7 +37,7 @@ const (
 	waitPollMS  = 2000
 	waitPollFor = 10 * time.Minute
 	// startMS is how long the computer's first move waits for the start: as long as the
-	// longer of the animation (1.5 s) and the sound game_start_<who> (2.5 s).
+	// longer of the animation (1.7 s) and the sound game_start_<who> (2.5 s).
 	startMS = 2500
 	// settle is how long after the board went on by itself a press still means "done".
 	settle = 3 * time.Second
@@ -65,6 +65,7 @@ type turn struct {
 	commit   bool
 	sounds   []string
 	anim     string
+	animAt   *protocol.Square
 	trail    *protocol.Trail
 	poll     int
 	settings bool
@@ -202,13 +203,17 @@ func (t *turn) finish(sent []protocol.Event) *protocol.Response {
 	}
 	r := &protocol.Response{
 		State: t.protocolState(), Commit: t.commit, LEDs: t.frame(),
-		Anim: t.anim, Trail: t.trail, PollMS: t.poll, Game: t.gameInfo(),
+		Anim: t.anim, AnimAt: t.animAt, Trail: t.trail, PollMS: t.poll, Game: t.gameInfo(),
 	}
 	if r.Trail == nil && t.Step != nil {
 		r.Trail = t.stepTrail()
 	}
 	for i := range r.LEDs {
 		r.LEDs[i].Sq = t.turnedSq(r.LEDs[i].Sq)
+	}
+	if r.AnimAt != nil {
+		sq := t.turnedSq(*r.AnimAt)
+		r.AnimAt = &sq
 	}
 	if r.Trail != nil {
 		for i := range r.Trail.Path {
@@ -235,11 +240,17 @@ func (t *turn) done() { t.commit, t.events = true, nil }
 
 func (t *turn) run() error {
 	if t.Waiting() && (t.Phase != PhasePlay || t.occ == t.Base) {
+		if t.wantsFree() != (t.Phase == PhaseFree) {
+			t.newGame()
+			return nil
+		}
 		if t.meetOpponent() {
 			return nil
 		}
 	}
 	switch t.Phase {
+	case PhaseFree:
+		t.done()
 	case PhaseSetup:
 		t.done()
 		if t.occ == protocol.StartOcc {
@@ -288,6 +299,10 @@ func (t *turn) run() error {
 
 // newGame forgets the current game and guides the pieces to the start position.
 func (t *turn) newGame() {
+	if t.wantsFree() {
+		t.startFree()
+		return
+	}
 	t.GameCounter++
 	t.Game = &Game{
 		ID:    fmt.Sprintf("g_%s_%02d", t.m.Now().UTC().Format("20060102"), t.GameCounter),
@@ -310,6 +325,29 @@ func (t *turn) setupNote() {
 	have := func(o protocol.Occ) int { return bits.OnesCount64(uint64(o & protocol.StartOcc)) }
 	if n := have(t.occ); n > have(t.turned(t.Session.LastOcc)) {
 		t.play(fmt.Sprintf("setup_%d", (n-1)%8+1))
+	}
+}
+
+func (t *turn) wantsFree() bool { return opponents[t.Opponent].mode == ModeFree }
+
+// startFree leaves the board to two players. It plays its light effects without us; we only
+// wait for another card.
+func (t *turn) startFree() {
+	t.announce()
+	t.Phase, t.Game, t.line = PhaseFree, nil, nil
+	t.setFlip(false)
+	t.settled()
+}
+
+// announce says who the opponent is after a card was used.
+func (t *turn) announce() {
+	if t.Announce {
+		who := t.Opponent
+		if who == OpponentTwo {
+			who = OpponentFamily // has no sound of its own
+		}
+		t.play("opponent_" + who)
+		t.Announce = false
 	}
 }
 
@@ -345,10 +383,7 @@ func (t *turn) startPlay() {
 // meetOpponent applies the chosen opponent to a game without moves, which greets after a
 // card was used. It returns true if that started the game again.
 func (t *turn) meetOpponent() bool {
-	if t.Announce {
-		t.play("opponent_" + t.Opponent)
-		t.Announce = false
-	}
+	t.announce()
 	if t.Game == nil || t.Game.Result != "" {
 		return false
 	}
@@ -369,7 +404,7 @@ func (t *turn) meetOpponent() bool {
 
 // settled makes the current occupancy the new base.
 func (t *turn) settled() {
-	t.Base, t.Step, t.Stray, t.Hint = t.occ, nil, false, nil
+	t.Base, t.Step, t.Swap, t.Stray, t.Hint = t.occ, nil, nil, false, nil
 	t.Tidying, t.Restore = false, false
 	t.SettledAt = t.m.Now()
 	t.clearIllegal()
@@ -390,6 +425,20 @@ func (t *turn) clearIllegal() { t.Illegal, t.IllegalSq, t.Missing = false, nil, 
 // ---------------------------------------------------------------- play
 
 func (t *turn) onPlay() error {
+	if t.Swap != nil {
+		if t.awaitSwap() {
+			return nil
+		}
+		if t.occ == t.Base {
+			t.settled()
+			t.confirm = false
+			if !t.opponentToMove() {
+				t.playerTurn()
+			}
+			return t.advance()
+		}
+		t.Swap = nil // something else happened, for example a takeback
+	}
 	myTurn := t.Step == nil && !t.opponentToMove()
 	var move *rules.Move
 	if myTurn && t.occ != t.Base {
@@ -424,6 +473,32 @@ func (t *turn) onPlay() error {
 		return nil
 	}
 	return t.advance()
+}
+
+// startSwap asks for the pawn on sq to be exchanged for a queen.
+func (t *turn) startSwap(sq protocol.Square) {
+	t.Swap, t.SettledAt = &sq, t.m.Now()
+	t.play("promote_queen")
+	t.anim, t.animAt = protocol.AnimPromote, &sq
+}
+
+// awaitSwap reports whether the pawn still has to be exchanged. The sensors cannot tell a
+// queen from a pawn: lifting one piece and putting one down is enough. Without a spare queen
+// the white button goes on.
+func (t *turn) awaitSwap() bool {
+	switch t.occ {
+	case t.Base &^ t.Swap.Bit():
+	case t.Base:
+		if lastIndex(t.events, *t.Swap, protocol.Lift) >= 0 || t.overflow || t.confirm && !t.justSettled() {
+			return false
+		}
+	default:
+		return false
+	}
+	if t.choose {
+		t.play("promote_queen")
+	}
+	return true
 }
 
 // tidying reports whether so many pieces are off their squares that the player is packing
@@ -515,6 +590,10 @@ func (t *turn) advance() error {
 		}
 		t.settled()
 		made = true
+		if m := t.line.MoveAt(t.line.Len() - 1); m.Promotion && t.line.End() == "" {
+			t.startSwap(m.To)
+			return nil
+		}
 	}
 	if end := t.line.End(); end != "" {
 		t.endGame(end)
@@ -550,9 +629,6 @@ func (t *turn) advance() error {
 	}
 	t.Step = &Step{From: mv.From, To: mv.To, Extra: mv.Extra, Capture: mv.Capture, Expected: t.line.Occ()}
 	t.playStep()
-	if mv.Promotion {
-		t.play("promote_queen")
-	}
 	t.checkStray()
 	return nil
 }
@@ -615,21 +691,29 @@ func (t *turn) playStep() {
 	}
 }
 
-// playerTurn tells the player at the board to move. In check a red light runs from the
-// attacker to the king.
+// playerTurn tells the player at the board to move. In check a red ring closes on the king.
 func (t *turn) playerTurn() {
+	if !t.line.InCheck() {
+		t.playWho("your_turn")
+		return
+	}
+	k := t.line.King(t.line.Turn())
+	t.anim, t.animAt = protocol.AnimCheck, &k
+	t.playWho("check")
+}
+
+// showAttacker runs a red light from the attacker to the king: this is why a move that
+// leaves the king in danger was refused.
+func (t *turn) showAttacker() {
 	if p := t.line.CheckPath(); p != nil {
 		t.trail = &protocol.Trail{Path: p, C: red, Times: 2}
-		t.playWho("check")
-	} else {
-		t.playWho("your_turn")
 	}
 }
 
 // replay shows a move again: the one the player is about to confirm, or the last one.
 func (t *turn) replay() {
 	switch {
-	case t.Tidying || t.Illegal || t.Game.Result == ResultWin:
+	case t.Swap != nil || t.Tidying || t.Illegal || t.Game.Result == ResultWin:
 	case t.Step != nil:
 		t.repeatStep() // its light is running anyway
 	case t.occ != t.Base:
@@ -727,13 +811,16 @@ func (t *turn) confirmMove(m rules.Move) error {
 			t.playWho("player_captures")
 		}
 		if mv.Promotion {
-			t.play("promote_queen")
+			t.startSwap(mv.To)
 		}
-		switch {
-		case !t.opponentToMove(): // two players: the other one is next
-			t.playerTurn()
-		case t.line.InCheck():
+		if t.opponentToMove() && t.line.InCheck() {
 			t.playWho("player_checks")
+		}
+		if mv.Promotion {
+			return nil
+		}
+		if !t.opponentToMove() { // two players: the other one is next
+			t.playerTurn()
 		}
 	}
 	return t.advance()
@@ -764,6 +851,7 @@ func (t *turn) rejectMove() {
 	t.Illegal, t.IllegalSq = true, wrong
 	t.play("illegal_move")
 	if t.line.InCheck() {
+		t.showAttacker()
 		t.playWho("check") // the usual reason why a normal-looking move is not allowed
 	}
 }

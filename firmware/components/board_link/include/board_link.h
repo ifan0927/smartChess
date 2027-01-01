@@ -42,7 +42,8 @@ typedef enum {
 } board_effect_t;
 
 // THINKING loops, the others play once.
-typedef enum { BOARD_ANIM_NONE, BOARD_ANIM_THINKING, BOARD_ANIM_READY, BOARD_ANIM_START, BOARD_ANIM_CELEBRATE } board_anim_t;
+typedef enum { BOARD_ANIM_NONE, BOARD_ANIM_THINKING, BOARD_ANIM_READY, BOARD_ANIM_START, BOARD_ANIM_CELEBRATE,
+               BOARD_ANIM_CHECK, BOARD_ANIM_PROMOTE } board_anim_t;
 
 typedef enum { BOARD_FX_SOLID, BOARD_FX_BLINK, BOARD_FX_BREATHE, BOARD_FX_GLOW } board_fx_t;
 
@@ -74,8 +75,10 @@ typedef struct {
 typedef struct {
     uint32_t rev;               // +1 for every accepted response
     char state[24];             // for logs only
+    bool free_play;             // the board makes all lights and sounds itself (protocol 8.9)
     board_led_t leds[64];       // the backend's frame, a1 = 0 ... h8 = 63; show board_link_led()
     board_anim_t anim;          // read it through board_link_anim()
+    int anim_at;                // the square CHECK and PROMOTE are about, else -1
     board_trail_t trail;        // read it through board_link_trail()
     board_game_t game;          // last known game, for playing on offline
     uint32_t sound_rev;         // +1: play this list of keys (docs/protocol/sounds.md), 0 = silence

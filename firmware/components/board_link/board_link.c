@@ -248,15 +248,15 @@ static bool same_leds(const board_led_t a[64], const board_led_t b[64])
 // response (an answer to polling, for example) changes nothing about the lights.
 static void apply_lights(board_link_t *l, const cJSON *root, const cJSON *leds, int64_t now)
 {
-    static const char *const anims[] = {"", "thinking", "ready", "start", "celebrate"};
-    static const int duration[] = {0, 0, 1700, 1500, 3000};
+    static const char *const anims[] = {"", "thinking", "ready", "start", "celebrate", "check", "promote"};
+    static const int duration[] = {0, 0, 1700, 1700, 3300, 1200, 1800};
     board_view_t *v = &l->view;
     board_led_t frame[64] = {0};
     const cJSON *item;
     cJSON_ArrayForEach(item, leds) {
         parse_led(item, frame);
     }
-    board_anim_t anim = lookup(str(root, "anim"), anims, 5);
+    board_anim_t anim = lookup(str(root, "anim"), anims, 7);
     board_trail_t trail = parse_trail(cJSON_GetObjectItemCaseSensitive(root, "trail"));
 
     bool unchanged = same_leds(frame, v->leds) && anim == BOARD_ANIM_NONE && !trail.len;
@@ -265,6 +265,7 @@ static void apply_lights(board_link_t *l, const cJSON *root, const cJSON *leds, 
     memcpy(v->leds, frame, sizeof(frame));
     if (!(unchanged && anim_playing)) {
         v->anim = anim;
+        v->anim_at = board_square_parse(str(root, "anim_at"));
         l->anim_until = now + duration[anim];
     }
     if (!(unchanged && trail_playing)) {
@@ -352,12 +353,13 @@ static bool apply_response(board_link_t *l, const char *body, size_t len, int64_
         cJSON_Delete(root);
         return false;
     }
-    if (l->mode == BOARD_LINK_OFFLINE) {
+    if (l->mode == BOARD_LINK_OFFLINE && !l->view.free_play) {
         play_local(l, "online"); // unless the response has sounds of its own
     }
     board_view_t *v = &l->view;
     v->rev++;
     copy(v->state, sizeof(v->state), state);
+    v->free_play = !strcmp(state, "free_play");
     apply_lights(l, root, leds, now);
     if (!l->is_hello && cJSON_IsTrue(commit)) {
         commit_events(l);
@@ -394,7 +396,9 @@ static void request_failed(board_link_t *l, int64_t now)
     if (l->mode != BOARD_LINK_OFFLINE) {
         l->mode = BOARD_LINK_OFFLINE;
         l->input_count = 0;
-        play_local(l, "offline_mode");
+        if (!l->view.free_play) { // two people can go on without a network
+            play_local(l, "offline_mode");
+        }
     }
     l->need_hello = true;
     l->hello_at = now + BOARD_LINK_RECONNECT_MS;
