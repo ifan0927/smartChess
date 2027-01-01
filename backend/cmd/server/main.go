@@ -40,12 +40,19 @@ func env(key, def string) string {
 	return def
 }
 
+// The opponent's thinking time. The board asks every 500 ms, which adds to it.
+const (
+	thinkMin = 500 * time.Millisecond
+	thinkMax = 2200 * time.Millisecond
+)
+
 func run() error {
 	dev := flag.Bool("dev", false, "local development: serve the simulator, accept token \"dev\" for sim-* boards")
 	addr := flag.String("addr", "", "listen address (default localhost:8080 with -dev, otherwise :$PORT)")
 	data := flag.String("data", env("DATA_DIR", ".data"), "directory for board states, or \"memory\"")
 	enginePath := flag.String("engine", env("ENGINE", "auto"), "auto, builtin, or the path of a Stockfish binary")
-	aiDelay := flag.Duration("ai-delay", 0, "minimum thinking time of the opponent, e.g. 3s, to try the waiting screens")
+	maiaDir := flag.String("maia", os.Getenv("MAIA_DIR"), "directory of an unpacked maia3-uci release; Maia then plays instead of -engine")
+	aiDelay := flag.Duration("ai-delay", 0, "fixed thinking time of the opponent, e.g. 3s, to try the waiting screens")
 	repo := flag.String("repo", "..", "repository root, for the simulator files (-dev only)")
 	hints := flag.Bool("hints", os.Getenv("HINTS") == "1", "a press without a move shows a suggestion")
 	maxSearches := flag.Int("max-searches", 1, "engine searches running at the same time over all boards")
@@ -85,16 +92,22 @@ func run() error {
 			return err
 		}
 	}
-	set, closeEngine, err := engines(*enginePath)
+	steps := game.DefaultSteps
+	for name, step := range map[string]*int{"BEGINNER": &steps.Beginner, "EASY": &steps.Easy, "STRONG": &steps.Strong} {
+		if *step, err = engine.ParseStep(os.Getenv("OPPONENT_"+name), *step); err != nil {
+			return fmt.Errorf("OPPONENT_%s: %w", name, err)
+		}
+	}
+	set, closeEngine, err := engines(*enginePath, *maiaDir)
 	if err != nil {
 		return err
 	}
 	defer closeEngine()
+	pace := engine.Delayed{Opponent: set.Play, Min: thinkMin, Max: thinkMax}
 	if *aiDelay > 0 {
-		for i, o := range set.Levels {
-			set.Levels[i] = engine.Delayed{Opponent: o, Min: *aiDelay}
-		}
+		pace.Min, pace.Max = *aiDelay, *aiDelay
 	}
+	set.Play = pace
 
 	api := &httpapi.Server{
 		Machine: &game.Machine{
@@ -102,6 +115,7 @@ func run() error {
 			PollMS:  500,
 			Help:    *hints,
 			Now:     time.Now,
+			Steps:   steps,
 		},
 		Store: st, Auth: auth, Cards: cards, Limits: httpapi.DefaultLimits(), Dev: *dev,
 		Origins: strings.FieldsFunc(os.Getenv("CORS_ORIGINS"), func(r rune) bool { return r == ',' || r == ' ' }),
@@ -129,6 +143,7 @@ func run() error {
 		defer cancel()
 		_ = srv.Shutdown(c)
 	}()
+	slog.Info("opponents", "steps", steps)
 	slog.Info("listening", "addr", *addr, "data", *data)
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
@@ -164,7 +179,27 @@ func authenticator(dev bool, spec string) (httpapi.Authenticator, error) {
 	return tokens, nil
 }
 
-func engines(path string) (engine.Set, func(), error) {
+// engines returns the opponents: Maia if it is there, otherwise Stockfish, otherwise the
+// built-in engine, which also takes over when one of the others fails.
+func engines(path, maiaDir string) (engine.Set, func(), error) {
+	set, stop, err := searchEngine(path)
+	if err != nil || maiaDir == "" {
+		return set, stop, err
+	}
+	m, err := engine.NewMaia(maiaDir)
+	if err != nil {
+		return engine.Set{}, nil, err
+	}
+	if _, err := exec.LookPath(m.UCI.Path); err != nil {
+		return engine.Set{}, nil, err
+	}
+	slog.Info("using Maia", "dir", maiaDir)
+	// The fallback is not Stockfish: both together do not fit into the memory limit.
+	set.Play = engine.WithFallback{Primary: m, Fallback: engine.Builtin{}}
+	return set, func() { stop(); m.UCI.Close() }, nil
+}
+
+func searchEngine(path string) (engine.Set, func(), error) {
 	switch path {
 	case "builtin":
 		return engine.BuiltinSet(), func() {}, nil
@@ -185,9 +220,10 @@ func engines(path string) (engine.Set, func(), error) {
 			return engine.Set{}, nil, err
 		}
 	}
-	slog.Info("using Stockfish", "path", path)
-	u := &engine.UCI{Path: path}
-	return engine.StockfishSet(u), u.Close, nil
+	slog.Info("Stockfish found", "path", path)
+	f := engine.NewStockfish(path)
+	o := engine.WithFallback{Primary: f, Fallback: engine.Builtin{}}
+	return engine.Set{Play: o, Hint: o}, f.UCI.Close, nil
 }
 
 func serveSimulator(mux *http.ServeMux, repo string) {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/notnil/chess"
 
+	"github.com/ifan0927/smartchess/backend/internal/engine"
 	"github.com/ifan0927/smartchess/backend/internal/game"
 	"github.com/ifan0927/smartchess/backend/internal/protocol"
 	"github.com/ifan0927/smartchess/backend/internal/rules"
@@ -877,6 +878,17 @@ func TestCards(t *testing.T) {
 		t.Errorf("polls during the game: %s", b.raw)
 	}
 
+	if b.ai.strength != engine.Strong.At(3) {
+		t.Errorf("strength %d", b.ai.strength)
+	}
+
+	// New settings are for the next game.
+	b.srv.Machine.Steps.Strong = 5
+	b.playVsAI("g1f3 g8f6")
+	if b.ai.strength != engine.Strong.At(3) {
+		t.Errorf("strength %d", b.ai.strength)
+	}
+
 	// A card during a game is for the next one.
 	if a := b.tap("family"); a != "next_game" {
 		t.Error(a)
@@ -897,6 +909,17 @@ func TestCards(t *testing.T) {
 	b.report(nil)
 	b.begin("black")
 	b.want("await_opponent_sync")
+	if b.ai.strength != engine.Easy.At(2) {
+		t.Errorf("strength %d", b.ai.strength)
+	}
+	b.tap("beginner")
+	b.report(nil)
+	b.want("opponent_thinking", "opponent_beginner", "game_start_black")
+	b.report(nil)
+	b.want("await_opponent_sync")
+	if b.last.Game.Level != 2 || b.ai.strength != engine.Beginner.At(1) {
+		t.Errorf("strength %d: %s", b.ai.strength, b.raw)
+	}
 	b.tap("family")
 	b.report(nil)
 	b.want("await_player", "opponent_family", "game_start")
@@ -951,7 +974,7 @@ func TestCardPage(t *testing.T) {
 
 func TestParseCards(t *testing.T) {
 	cards, err := ParseCards(NewCards("nephew-01"))
-	if err != nil || len(cards) != 3 {
+	if err != nil || len(cards) != 4 {
 		t.Fatal(cards, err)
 	}
 	code := strings.Repeat("x", 24)

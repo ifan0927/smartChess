@@ -214,7 +214,7 @@ one-shot and only sent at the transition:
 | `anim` | no | Built-in firmware animation, played instead of `leds` until done, see below |
 | `trail` | no | A light that runs along `path` (2–8 squares, first to last) in color `c`, on top of `leds`: about 1 s, then 0.5 s pause. `times` = how often; without it for as long as the screen is shown |
 | `poll_ms` | no | If set, the board sends a `report` with no new input after this many ms even if nothing changed (e.g. AI still thinking, or waiting for a character card before the first move, §4.4). Absent = don't poll |
-| `game` | no | Current game, `null` when no game is active. `side` = the side the player at the board controls (`"w"`/`"b"`; `two_player`: the side to move). `mode` = `"vs_ai"` / `"two_player"`. `level` = 0 easy, 1 strong. `flip`: see §3. Used for offline takeover |
+| `game` | no | Current game, `null` when no game is active. `side` = the side the player at the board controls (`"w"`/`"b"`; `two_player`: the side to move). `mode` = `"vs_ai"` / `"two_player"`. `level` = 0 easy, 1 strong, 2 beginner (not in order of strength). `flip`: see §3. Used for offline takeover |
 | `settings` | no | `{"volume":0-10,"brightness":0-100}`. Absent = unchanged. Firmware stores them in NVS |
 
 Light effects. The times are a guideline; the simulator shows them (`simulator/js/main.js`).

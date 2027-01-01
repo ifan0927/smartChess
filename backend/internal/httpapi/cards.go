@@ -84,7 +84,7 @@ func ParseCards(spec string) (StaticCards, error) {
 // NewCards returns a CARDS value with fresh random codes, one card per opponent.
 func NewCards(board string) string {
 	var out []string
-	for _, o := range []string{game.OpponentEasy, game.OpponentStrong, game.OpponentFamily} {
+	for _, o := range []string{game.OpponentBeginner, game.OpponentEasy, game.OpponentStrong, game.OpponentFamily} {
 		out = append(out, rand.Text()+":"+board+":"+o)
 	}
 	return strings.Join(out, ",")
