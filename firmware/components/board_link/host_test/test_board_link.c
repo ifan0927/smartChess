@@ -122,7 +122,7 @@ static void test_offline_and_back(void)
     go_online();
     now = 10000;
     board_link_set_occ(&link, BOARD_LINK_START_OCC & ~SQ("e2"), now);
-    uint32_t voices = link.view.voice_rev;
+    uint32_t sounds = link.view.sound_rev;
     int64_t start = now;
     CHECK(poll());
     while (link.mode == BOARD_LINK_ONLINE) {
@@ -135,7 +135,7 @@ static void test_offline_and_back(void)
     }
     CHECK(now - start >= 30000);
     CHECK(board_link_effect(&link, now) == BOARD_EFFECT_OFFLINE);
-    CHECK(link.view.voice_rev == voices + 1 && !strcmp(link.view.voice[0].id, "offline_mode"));
+    CHECK(link.view.sound_rev == sounds + 1 && !strcmp(link.view.sounds[0], "offline_mode"));
 
     board_link_input(&link, BOARD_INPUT_CONFIRM); // dropped
     now += 14999;
@@ -144,11 +144,12 @@ static void test_offline_and_back(void)
     CHECK(poll() && !strcmp(req.path, "/v1/hello") && has("\"reason\":\"resync\""));
     answer(503, NULL);
     CHECK(!poll());
-    CHECK(link.view.voice_rev == voices + 1); // said only once
+    CHECK(link.view.sound_rev == sounds + 1); // said only once
     board_link_network_up(&link, now);
     CHECK(poll() && has("resync"));
     CHECK(board_link_effect(&link, now) == BOARD_EFFECT_OFFLINE);
     answer(200, OK_KEEP);
+    CHECK(link.view.sound_rev == sounds + 2 && !strcmp(link.view.sounds[0], "online"));
     CHECK(board_link_effect(&link, now) == BOARD_EFFECT_NONE);
     // The uncommitted event follows at once, seq keeps counting, the press is gone.
     CHECK(poll() && has("\"seq\":2") && has("\"sq\":\"e2\"") && has("\"input\":null"));
@@ -204,7 +205,7 @@ static void test_client_errors(void)
     board_link_network_up(&link, now);
     CHECK(!poll());
     CHECK(board_link_effect(&link, now) == BOARD_EFFECT_ERROR);
-    CHECK(!strcmp(link.view.voice[0].id, "need_adult"));
+    CHECK(!strcmp(link.view.sounds[0], "need_adult"));
 }
 
 static void test_foreign_answers_are_failures(void)
@@ -380,12 +381,12 @@ static void test_examples(const char *dir)
             const board_led_t *a1 = &v->leds[board_square_parse("a1")], *a4 = &v->leds[board_square_parse("a4")];
             CHECK(a1->on && a1->fx == BOARD_FX_SOLID && a1->r == 0 && a1->g == 0xFF && a1->b == 0);
             CHECK(a4->on && a4->fx == BOARD_FX_BLINK && !v->leds[1].on);
-            CHECK(v->voice_count == 2 && !strcmp(v->voice[1].id, "setup_start"));
+            CHECK(v->sound_count == 0);
             CHECK(v->game.active && !v->game.flip && v->volume == 6 && v->brightness == 40);
         }
         if (i == 2) {
             CHECK(v->game.active && v->game.side == 'w' && !strcmp(v->game.mode, "vs_ai") && v->game.level == 1);
-            CHECK(strstr(v->game.fen, "4p3/4P3") && v->voice[1].ai && !strcmp(v->voice[1].id, "v_123"));
+            CHECK(strstr(v->game.fen, "4p3/4P3") && !strcmp(v->sounds[1], "opponent_moved_strong"));
         }
         if (i == 2) {
             CHECK(board_link_trail(&link, now) && v->trail.len == 3);

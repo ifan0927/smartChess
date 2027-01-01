@@ -295,27 +295,24 @@ static void apply_game(board_game_t *g, const cJSON *game)
     g->flip = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(game, "flip"));
 }
 
-static void apply_voice(board_view_t *v, const cJSON *voice)
+static void apply_sounds(board_view_t *v, const cJSON *list)
 {
     const cJSON *item;
-    v->voice_count = 0;
-    v->voice_rev++;
-    cJSON_ArrayForEach(item, voice) {
-        const char *sys = str(item, "sys"), *ai = str(item, "ai");
-        if ((sys || ai) && v->voice_count < BOARD_LINK_MAX_VOICE) {
-            board_voice_t *out = &v->voice[v->voice_count++];
-            out->ai = !sys;
-            copy(out->id, sizeof(out->id), sys ? sys : ai);
+    v->sound_count = 0;
+    v->sound_rev++;
+    cJSON_ArrayForEach(item, list) {
+        const char *key = str(item, "sys");
+        if (key && v->sound_count < BOARD_LINK_MAX_SOUNDS) {
+            copy(v->sounds[v->sound_count++], sizeof(v->sounds[0]), key);
         }
     }
 }
 
-static void say_local(board_link_t *l, const char *key)
+static void play_local(board_link_t *l, const char *key)
 {
-    l->view.voice_rev++;
-    l->view.voice_count = 1;
-    l->view.voice[0].ai = false;
-    copy(l->view.voice[0].id, sizeof(l->view.voice[0].id), key);
+    l->view.sound_rev++;
+    l->view.sound_count = 1;
+    copy(l->view.sounds[0], sizeof(l->view.sounds[0]), key);
 }
 
 static void apply_settings(board_view_t *v, const cJSON *settings)
@@ -355,6 +352,9 @@ static bool apply_response(board_link_t *l, const char *body, size_t len, int64_
         cJSON_Delete(root);
         return false;
     }
+    if (l->mode == BOARD_LINK_OFFLINE) {
+        play_local(l, "online"); // unless the response has sounds of its own
+    }
     board_view_t *v = &l->view;
     v->rev++;
     copy(v->state, sizeof(v->state), state);
@@ -365,7 +365,7 @@ static bool apply_response(board_link_t *l, const char *body, size_t len, int64_
 
     const cJSON *voice = cJSON_GetObjectItemCaseSensitive(root, "voice");
     if (cJSON_IsArray(voice)) {
-        apply_voice(v, voice);
+        apply_sounds(v, voice);
     }
     const cJSON *game = cJSON_GetObjectItemCaseSensitive(root, "game");
     if (game) {
@@ -394,7 +394,7 @@ static void request_failed(board_link_t *l, int64_t now)
     if (l->mode != BOARD_LINK_OFFLINE) {
         l->mode = BOARD_LINK_OFFLINE;
         l->input_count = 0;
-        say_local(l, "offline_mode");
+        play_local(l, "offline_mode");
     }
     l->need_hello = true;
     l->hello_at = now + BOARD_LINK_RECONNECT_MS;
@@ -422,7 +422,7 @@ void board_link_result(board_link_t *l, int status, const char *body, size_t len
     if (status == 401 || status == 426) {
         l->mode = BOARD_LINK_HALTED;
         l->input_count = 0;
-        say_local(l, "need_adult");
+        play_local(l, "need_adult");
         return;
     }
     if (!l->is_hello && status == 400) {

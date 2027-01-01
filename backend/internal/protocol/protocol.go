@@ -233,10 +233,9 @@ type LED struct {
 	FX string `json:"fx,omitempty"`
 }
 
-// Clip is one entry of the voice list. AI clips are not produced yet.
+// Clip is one sound of the list, a key from docs/protocol/sounds.md.
 type Clip struct {
-	Sys string `json:"sys,omitempty"`
-	AI  string `json:"ai,omitempty"`
+	Sys string `json:"sys"`
 }
 
 // Game describes the current game for the board's offline takeover.

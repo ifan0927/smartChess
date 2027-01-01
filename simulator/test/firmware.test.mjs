@@ -5,20 +5,20 @@ import assert from 'node:assert/strict';
 import { Firmware } from '../js/firmware.js';
 import { MockBackend } from '../js/mock/backend.js';
 import { MockTransport } from '../js/transport.js';
-import { VoicePlayer } from '../js/voice.js';
+import { SoundPlayer } from '../js/sound.js';
 import { occToSquares, START_OCC } from '../js/occ.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** h1 is empty unless `ready`: the board then stays in setup, which commits everything. */
 function setup({ latencyMs = 40, ready = false } = {}) {
-  const backend = new MockBackend({ config: { aiVoiceChance: 0, waitPollMs: 0, startMs: 100 } });
+  const backend = new MockBackend({ config: { waitPollMs: 0, startMs: 100 } });
   const transport = new MockTransport(backend, { latencyMs });
   const log = [];
-  const voice = new VoicePlayer({ catalog: {}, fetchAi: async () => ({ status: 204 }) });
-  const fw = new Firmware({ transport, voice, log: (e) => log.push(e), onChange: () => {} });
+  const sound = new SoundPlayer({});
+  const fw = new Firmware({ transport, sound, log: (e) => log.push(e), onChange: () => {} });
   fw.primeSensors(occToSquares(START_OCC).filter((sq) => ready || sq !== 'h1'));
-  return { backend, transport, fw, log };
+  return { backend, transport, fw, log, sound };
 }
 
 async function idle(fw) {
@@ -155,4 +155,26 @@ test('a lifted square lights locally until a response that knows about the lift'
   await wait(120);
   assert.ok(!fw.lifted.has('a2'), 'put back');
   fw.powerOff();
+});
+
+test('sounds of the board itself, and back online', async () => {
+  const { fw, sound, transport } = setup();
+  fw.boot();
+  await idle(fw);
+  fw.sensor('e2', false);
+  await wait(100);
+  fw.input({ src: 'clock', event: 'press' });
+  fw.sensor('e2', true);
+  await wait(100);
+  await idle(fw);
+  const played = () => sound.history.map((h) => h.key).reverse();
+  assert.deepEqual(played().filter((k) => !k.startsWith('setup_')), ['boot', 'lift', 'press', 'place']);
+  fw.wasOffline = true;
+  transport.faults.push('401');
+  fw.reconnect();
+  await idle(fw);
+  assert.equal(played().at(-1), 'need_adult');
+  fw.reconnect();
+  await idle(fw);
+  assert.ok(played().includes('online'));
 });

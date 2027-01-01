@@ -33,12 +33,12 @@ func TestWholeGameAgainstAI(t *testing.T) {
 	delete(b.pieces, sq("a1"))
 	b.pieces[sq("a4")] = rook
 	b.hello(protocol.ReasonBoot)
-	b.want("setup", "hello", "setup_start")
+	b.want("setup")
 	if b.led("a1") != ledGreen || b.led("a4") != ledRed || len(b.last.LEDs) != 2 {
 		t.Errorf("setup LEDs %v", b.last.LEDs)
 	}
 	b.press()
-	b.want("setup", "setup_start")
+	b.want("setup")
 	b.place("a1", b.lift("a4"))
 	b.report(nil)
 	b.want("choose_side", "choose_side")
@@ -91,12 +91,12 @@ func TestWholeGameAgainstAI(t *testing.T) {
 	if b.trail() != "" {
 		t.Error(b.trail())
 	}
-	b.want("game_over") // no repeated voice or animation
+	b.want("game_over") // no repeated sound or animation
 
 	// Tidying up leads to the next game.
 	b.lift("f7")
 	b.report(nil)
-	b.want("setup", "setup_start")
+	b.want("setup")
 	b.pieces = startPieces()
 	b.report(nil)
 	b.want("choose_side", "choose_side")
@@ -106,7 +106,7 @@ func TestPlayerBlackLoses(t *testing.T) {
 	b := newBoard(t)
 	b.ai.moves = strings.Fields("e2e4 d1h5 f1c4 h5f7")
 	b.start("easy", "black")
-	b.want("await_opponent_sync") // the start already said who moves
+	b.want("await_opponent_sync", "opponent_moved")
 	if b.trail() != "e2 e3 e4 #0080FF" || b.last.LEDs[0].Sq.String() != "d7" {
 		t.Errorf("%s", b.raw)
 	}
@@ -160,7 +160,7 @@ func TestSpecialMoves(t *testing.T) {
 					b.press()
 				}
 				if got := b.moves(); !strings.HasSuffix(got, m) {
-					t.Fatalf("%s not accepted, game is %q, %v", m, got, b.voice())
+					t.Fatalf("%s not accepted, game is %q, %v", m, got, b.sounds())
 				}
 				b.wantSame()
 			}
@@ -219,6 +219,53 @@ func TestIllegalMove(t *testing.T) {
 	b.wantSame()
 }
 
+func TestSounds(t *testing.T) {
+	b := newBoard(t)
+	b.pieces = map[protocol.Square]chess.Piece{}
+	b.hello(protocol.ReasonBoot)
+	b.want("setup")
+	for i, s := range strings.Fields("a1 b1 c1 d1 e1 f1 g1 h1 a2") {
+		b.place(s, startPieces()[sq(s)])
+		b.report(nil)
+		b.want("setup", "setup_"+strconv.Itoa(i%8+1))
+	}
+	b.place("e5", chess.WhitePawn) // not where it belongs
+	b.report(nil)
+	b.want("setup")
+
+	b = newBoard(t)
+	b.start("easy", "white")
+	b.playVsAI("e2e4 f7f6")
+	b.ai.moves = []string{"g7g6", "h7g6", "e8f7"}
+	b.move("d1h5")
+	b.press()
+	b.want("await_opponent_sync", "player_checks", "opponent_moved")
+	if got := b.last.Voice[0].Sys; got != "player_checks_easy" {
+		t.Error(got)
+	}
+	b.move("g7g6")
+	b.report(nil)
+	b.tap("strong") // for the next game: this one keeps its sounds
+	b.move("h5g6")
+	b.press()
+	b.want("await_opponent_sync", "player_captures", "player_checks", "opponent_captures")
+
+	// The computer gives check: the sound comes with the red light, once its move is made.
+	b = newBoard(t)
+	b.start("beginner", "white")
+	b.playVsAI("f2f4 e7e5")
+	b.ai.moves = []string{"d8h4"}
+	b.move("a2a3")
+	b.press()
+	b.want("await_opponent_sync", "opponent_moved")
+	b.move("d8h4")
+	b.report(nil)
+	b.want("await_player", "check")
+	if b.trail() != "h4 g3 f2 e1 #FF0000 x2" {
+		t.Error(b.trail())
+	}
+}
+
 func TestCheck(t *testing.T) {
 	b := newBoard(t)
 	b.start("family", "")
@@ -236,7 +283,13 @@ func TestCheck(t *testing.T) {
 	b.press()
 	b.want("await_player", "illegal_move", "check")
 	b.move("a6a7")
-	b.play("g7g6 h5g6 h7g6")
+	b.move("g7g6")
+	b.press()
+	b.want("await_player", "your_turn") // the other player's
+	b.move("h5g6")
+	b.press()
+	b.want("await_player", "player_captures", "check")
+	b.play("h7g6")
 	b.wantSame()
 }
 
@@ -276,7 +329,7 @@ func TestOpponentCaptureIsNotDoneWhileThePieceIsInHand(t *testing.T) {
 	b.report(nil)
 	b.move("e4d5")
 	b.press()
-	b.want("await_opponent_sync", "opponent_captures")
+	b.want("await_opponent_sync", "player_captures", "opponent_captures")
 	if b.trail() != "" {
 		t.Errorf("first the red light: %s", b.raw)
 	}
@@ -330,7 +383,7 @@ func TestCaptureWhileOffline(t *testing.T) {
 	b.want("await_player")
 	b.press()
 	if b.moves() != "e2e4 d7d5 e4d5" {
-		t.Errorf("%s %v", b.moves(), b.voice())
+		t.Errorf("%s %v", b.moves(), b.sounds())
 	}
 	b.wantSame()
 }
@@ -406,7 +459,7 @@ func TestPromotionSwapIsNotOutOfSync(t *testing.T) {
 	b.lift("b8") // axb8=Q, placing the pawn first
 	b.place("b8", b.lift("a7"))
 	b.press()
-	b.want("await_opponent_sync", "promote_queen", "opponent_moved")
+	b.want("await_opponent_sync", "player_captures", "promote_queen", "opponent_moved")
 	b.lift("b8")
 	b.report(nil)
 	b.want("await_opponent_sync")
@@ -484,7 +537,7 @@ func TestTakeback(t *testing.T) {
 		b.ai.moves = []string{"d8d5"}
 		b.move("e4d5")
 		b.press()
-		b.want("await_opponent_sync", "opponent_captures")
+		b.want("await_opponent_sync", "player_captures", "opponent_captures")
 		if b.led("d5") != ledRed || b.led("d8") != ledBlue {
 			t.Errorf("take the piece away first: %v", b.last.LEDs)
 		}
@@ -646,7 +699,7 @@ func TestChoosingTheSide(t *testing.T) {
 	b := newBoard(t)
 	b.ai.moves = strings.Fields("e2e4 d2d4 g1f3")
 	b.start("easy", "black")
-	b.want("await_opponent_sync")
+	b.want("await_opponent_sync", "opponent_moved")
 	if g := b.last.Game; g.Side != "b" || !g.Flip || b.led("e2") != ledBlue {
 		t.Errorf("%s", b.raw)
 	}
@@ -657,7 +710,7 @@ func TestChoosingTheSide(t *testing.T) {
 	b.choose()
 	b.wantSide(true)
 	b.press()
-	b.want("opponent_thinking", "game_start_black")
+	b.want("opponent_thinking", "game_start")
 	b.report(nil)
 	b.move("d2d4")
 	b.report(nil)
@@ -754,7 +807,6 @@ func TestTidyingUp(t *testing.T) {
 			b.press()
 			moves = append(moves, "d4d2")
 		}
-		said := 0
 		for i, m := range moves {
 			b.lift(m[:2])
 			b.report(nil)
@@ -762,13 +814,12 @@ func TestTidyingUp(t *testing.T) {
 				if b.last.State != "setup" || b.led(m[2:]) != ledGreen {
 					t.Errorf("%s: lights do not show the start position\n%s", m, b.raw)
 				}
-				said += len(b.voice())
 			}
 			b.place(m[2:], want[sq(m[2:])])
 			b.report(nil)
-		}
-		if said != 1 {
-			t.Errorf("said %d things", said)
+			if s := b.sounds(); i >= 2 && i < len(moves)-1 && (len(s) != 1 || !strings.HasPrefix(s[0], "setup_")) {
+				t.Errorf("%s: no note but %v", m, s)
+			}
 		}
 		b.want("choose_side", "choose_side")
 		b.wantSame()
@@ -788,7 +839,7 @@ func TestBoardFellOver(t *testing.T) {
 	}
 	b.place("h5", game[sq("a1")])
 	b.report(nil)
-	b.want("setup", "setup_start")
+	b.want("setup")
 	if b.led("e2") != ledGreen || b.led("h5") != ledRed || b.led("e4") != "" {
 		t.Errorf("%v", b.last.LEDs)
 	}
@@ -908,15 +959,15 @@ func TestCards(t *testing.T) {
 	b.tap("easy")
 	b.report(nil)
 	b.begin("black")
-	b.want("await_opponent_sync")
+	b.want("await_opponent_sync", "opponent_moved")
 	if b.ai.strength != engine.Easy.At(2) {
 		t.Errorf("strength %d", b.ai.strength)
 	}
 	b.tap("beginner")
 	b.report(nil)
-	b.want("opponent_thinking", "opponent_beginner", "game_start_black")
+	b.want("opponent_thinking", "opponent_beginner", "game_start")
 	b.report(nil)
-	b.want("await_opponent_sync")
+	b.want("await_opponent_sync", "opponent_moved")
 	if b.last.Game.Level != 2 || b.ai.strength != engine.Beginner.At(1) {
 		t.Errorf("strength %d: %s", b.ai.strength, b.raw)
 	}
@@ -928,7 +979,7 @@ func TestCards(t *testing.T) {
 
 	// The opponent stays after a power cycle. An idle board stops asking.
 	b.reboot()
-	b.want("choose_side", "hello", "choose_side")
+	b.want("choose_side", "choose_side")
 	if b.last.Game.Mode != "two_player" {
 		t.Errorf("%s", b.raw)
 	}
@@ -1063,7 +1114,6 @@ func TestErrors(t *testing.T) {
 		{"bad occ", "/v1/hello", "sim-1", "dev", strings.Replace(hello, "0xffff", "0xFFFF", 1), 400},
 		{"not JSON", "/v1/report", "sim-1", "dev", "{", 400},
 		{"zero delta", "/v1/report", "sim-1", "dev", strings.Replace(report, "%s", `{"src":"knob","event":"rotate","delta":0}`, 1), 400},
-		{"voice", "/v1/voice/v_1", "sim-1", "dev", "", 404},
 	} {
 		method := "POST"
 		if c.body == "" {

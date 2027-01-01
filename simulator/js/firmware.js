@@ -9,7 +9,6 @@ export const VOICE_PACK = 1;
 
 const DEBOUNCE_MS = 80;
 const TIMEOUT_MS = 10000;
-const VOICE_TIMEOUT_MS = 12000;
 const WAITING_EFFECT_MS = 500;
 const OFFLINE_AFTER_MS = 30000;
 const RECONNECT_MS = 15000; // no local engine here, so keep trying to get back online
@@ -25,13 +24,13 @@ export class Firmware {
   /**
    * @param {object} opts
    * @param {object} opts.transport   MockTransport | HttpTransport
-   * @param {import('./voice.js').VoicePlayer} opts.voice
+   * @param {import('./sound.js').SoundPlayer} opts.sound
    * @param {(entry: object) => void} opts.log  one entry per request attempt
    * @param {() => void} opts.onChange
    */
-  constructor({ transport, voice, log, onChange }) {
+  constructor({ transport, sound, log, onChange }) {
     this.transport = transport;
-    this.voice = voice;
+    this.sound = sound;
     this.log = log;
     this.onChange = onChange;
     this.sensed = new Set(); // debounced occupancy
@@ -52,6 +51,7 @@ export class Firmware {
       if (!this.powered) return;
       const id = ++this.eventId;
       if (now) this.lifted.delete(sq); else this.lifted.set(sq, id);
+      this.sound.play(now ? 'place' : 'lift');
       this.onChange();
       this.events.push({ id, sq, op: now ? 'place' : 'lift', t: Math.round(performance.now() - this.t0) });
       if (this.events.length > EVENT_BUFFER) { this.events.shift(); this.overflow = true; }
@@ -92,7 +92,8 @@ export class Firmware {
     clearTimeout(this.reconnectTimer);
     this.pollTimer = null;
     this.animTimer = null;
-    this.voice.stop();
+    this.sound.stop();
+    this.sound.play('boot');
     this.onChange();
     this.pump();
   }
@@ -102,7 +103,7 @@ export class Firmware {
     this.powered = false;
     clearTimeout(this.pollTimer);
     clearTimeout(this.reconnectTimer);
-    this.voice.stop();
+    this.sound.stop();
     this.effect = 'off';
     this.frame = { state: null, leds: [], anim: null, trail: null, game: null };
     this.onChange();
@@ -110,7 +111,9 @@ export class Firmware {
 
   /** User input: {src, event, delta?}. Rotations queued behind a rotation are summed. */
   input(inp) {
-    if (!this.powered || this.status !== 'online') return; // a stale press must not fire later
+    if (!this.powered) return;
+    if (inp.src !== 'knob') this.sound.play('press');
+    if (this.status !== 'online') return; // a stale press must not fire later
     const last = this.inputs[this.inputs.length - 1];
     if (inp.event === 'rotate' && last && last.event === 'rotate') {
       last.delta += inp.delta;
@@ -186,6 +189,7 @@ export class Firmware {
 
       if (res && res.status === 200) {
         this.failingSince = null;
+        if (this.wasOffline) this.sound.play('online');
         this.wasOffline = false;
         this.effect = null;
         if (path === '/v1/hello') {
@@ -204,7 +208,7 @@ export class Firmware {
         if (res.status === 401 || res.status === 426) {
           this.status = 'halted';
           this.effect = 'error';
-          this.voice.playLocal('need_adult');
+          this.sound.play('need_adult');
         } else if (res.status === 409) {
           this.needHello = true; // stale_seq / need_hello -> resync
         }
@@ -217,7 +221,7 @@ export class Firmware {
         this.status = 'offline';
         this.effect = 'offline';
         this.inputs = [];
-        if (!this.wasOffline) this.voice.playLocal('offline_mode');
+        if (!this.wasOffline) this.sound.play('offline_mode');
         this.wasOffline = true;
         this.reconnectTimer = setTimeout(() => { if (gen === this.gen) this.reconnect(); }, RECONNECT_MS);
         break;
@@ -242,7 +246,7 @@ export class Firmware {
     if (resp.game !== undefined) this.lastGame = resp.game; // kept for offline takeover
     if (resp.settings) {
       this.settings = { ...this.settings, ...resp.settings };
-      this.voice.volume = this.settings.volume;
+      this.sound.volume = this.settings.volume;
     }
     // A one-shot animation or trail goes on while the lights below it stay the same.
     const old = this.frame;
@@ -267,7 +271,7 @@ export class Firmware {
         }
       }, ONE_SHOT[resp.anim]);
     }
-    this.voice.apply(resp.voice);
+    this.sound.apply(resp.voice);
     if (resp.poll_ms) {
       const gen = this.gen;
       this.pollTimer = setTimeout(() => {
@@ -277,10 +281,5 @@ export class Firmware {
       }, resp.poll_ms);
     }
     this.onChange();
-  }
-
-  /** Voice fetch is a separate request from the report channel (see PR discussion). */
-  fetchVoice(id, signal) {
-    return this.transport.voice(id, { signal, timeoutMs: VOICE_TIMEOUT_MS });
   }
 }

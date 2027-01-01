@@ -23,12 +23,8 @@
     },
     "voice": {
       "type": ["array", "null"],
-      "items": {
-        "oneOf": [
-          {"type": "object", "required": ["sys"], "properties": {"sys": {"type": "string", "pattern": "^[a-z0-9_]+$"}}, "additionalProperties": false},
-          {"type": "object", "required": ["ai"], "properties": {"ai": {"type": "string", "minLength": 1}}, "additionalProperties": false}
-        ]
-      }
+      "description": "Sounds, see sounds.md",
+      "items": {"type": "object", "required": ["sys"], "properties": {"sys": {"type": "string", "pattern": "^[a-z0-9_]+$"}}, "additionalProperties": false}
     },
     "anim": {"enum": [null, "celebrate", "thinking", "ready", "start"]},
     "trail": {

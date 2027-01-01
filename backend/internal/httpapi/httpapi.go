@@ -68,10 +68,6 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/hello", s.board(s.hello))
 	mux.HandleFunc("POST /v1/report", s.board(s.report))
-	// AI voice lines are not generated yet: every id is unknown.
-	mux.HandleFunc("GET /v1/voice/{id}", s.board(func(http.ResponseWriter, *http.Request, string) (any, error) {
-		return nil, &protocol.Error{Status: http.StatusNotFound, Code: "not_found", Message: "unknown voice id"}
-	}))
 	if s.Dev {
 		mux.HandleFunc("GET /v1/debug/game", s.board(s.debugGame))
 	}

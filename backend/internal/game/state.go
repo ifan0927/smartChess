@@ -94,7 +94,7 @@ type State struct {
 	Opponent string `json:"opponent"`
 	// Flip means that the white pieces stand on the far side, away from the buttons.
 	Flip bool `json:"flip,omitempty"`
-	// Announce is set by a card until the board has said the opponent's name.
+	// Announce is set by a card until the board has played the opponent's greeting.
 	Announce bool `json:"announce,omitempty"`
 
 	Phase string `json:"phase"`
@@ -155,6 +155,17 @@ type Game struct {
 	Result   string          `json:"result,omitempty"`
 	Reason   string          `json:"reason,omitempty"` // a rules.End value
 	Loser    string          `json:"loser,omitempty"`
+}
+
+// who names the opponent of this game, which may differ from State.Opponent: that one is for
+// the next game.
+func (g *Game) who() string {
+	for name, o := range opponents {
+		if o.mode == g.Mode && (o.level == g.Level || g.Mode == ModeTwoPlayer) {
+			return name
+		}
+	}
+	return OpponentEasy
 }
 
 // Hint is a suggested move. The first press shows which piece, the second one also where.
