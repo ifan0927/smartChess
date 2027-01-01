@@ -227,7 +227,7 @@ func searchEngine(path string) (engine.Set, func(), error) {
 }
 
 func serveSimulator(mux *http.ServeMux, repo string) {
-	for _, dir := range []string{"simulator", "docs/protocol"} {
+	for _, dir := range []string{"simulator", "docs/protocol", "firmware/board/sounds"} {
 		files := http.StripPrefix("/"+dir+"/", http.FileServer(http.Dir(filepath.Join(repo, dir))))
 		mux.HandleFunc("GET /"+dir+"/", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-cache") // always pick up edits

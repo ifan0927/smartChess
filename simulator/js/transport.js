@@ -66,14 +66,6 @@ export class MockTransport extends FaultyTransport {
     return JSON.parse(JSON.stringify(res));
   }
 
-  async voice(id, { signal, timeoutMs }) {
-    if (this.networkDown) throw new TransportError('network');
-    const r = this.backend.voice(id);
-    await sleep(Math.min(r.waitMs || 0, timeoutMs) + this.latencyMs, signal);
-    if ((r.waitMs || 0) > timeoutMs) throw new TransportError('timeout');
-    return r; // mock: {status, text} instead of WAV
-  }
-
   async debugGame() { return this.backend.debugGame(); }
 }
 
@@ -101,14 +93,6 @@ export class HttpTransport extends FaultyTransport {
     let json = null;
     try { json = JSON.parse(text); } catch { /* non-JSON body */ }
     return { status: r.status, body: json };
-  }
-
-  async voice(id, { signal, timeoutMs }) {
-    if (this.networkDown) throw new TransportError('network');
-    const s = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
-    const r = await fetch(`${this.baseUrl}/v1/voice/${encodeURIComponent(id)}`, { headers: this.headers, signal: s });
-    if (r.status !== 200) return { status: r.status };
-    return { status: 200, blob: await r.blob() };
   }
 
   /** Move list for the side panel. Not part of the board protocol: `-dev` backends only. */

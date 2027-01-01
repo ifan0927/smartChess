@@ -2,7 +2,7 @@
 import { Firmware } from './firmware.js';
 import { MockBackend, DEFAULT_CONFIG } from './mock/backend.js';
 import { MockTransport, HttpTransport } from './transport.js';
-import { VoicePlayer, parseVoiceCatalog } from './voice.js';
+import { SoundPlayer, parseSoundCatalog } from './sound.js';
 import { loadSchemas, schemaFor } from './schema.js';
 import { SQUARES, FILES, startPieces, turnSq } from './occ.js';
 
@@ -21,7 +21,7 @@ const newBoardId = () => 'sim-' + Math.random().toString(16).slice(2, 8);
 const devBackend = await fetch('dev-backend.json').then((r) => (r.ok ? r.json() : null)).catch(() => null);
 const cfg = {
   backend: devBackend ? 'http' : 'mock', url: devBackend ? location.origin : 'http://localhost:8080',
-  boardId: newBoardId(), tts: true, latencyMs: devBackend ? 0 : 120, ...DEFAULT_CONFIG, ...load(LS.cfg, {}),
+  boardId: newBoardId(), soundOn: true, latencyMs: devBackend ? 0 : 120, ...DEFAULT_CONFIG, ...load(LS.cfg, {}),
 };
 if (devBackend && localStorage.getItem(LS.token) === null) localStorage.setItem(LS.token, devBackend.token);
 const saveCfg = () => save(LS.cfg, cfg);
@@ -35,7 +35,7 @@ const saveWorld = () => save(LS.world, world);
 
 // ------------------------------------------------------------------ backend + firmware
 
-const voiceCatalog = await fetch('../docs/protocol/system-voices.md').then((r) => r.text()).then(parseVoiceCatalog)
+const soundCatalog = await fetch('../docs/protocol/sounds.md').then((r) => r.text()).then(parseSoundCatalog)
   .catch(() => ({}));
 let schemas = null;
 try {
@@ -59,25 +59,27 @@ function makeTransport() {
   }
 }
 function mockConfig() {
-  return {
-    aiThinkMs: cfg.aiThinkMs, aiVoiceMs: cfg.aiVoiceMs, aiVoiceChance: cfg.aiVoiceChance,
-    aiVoiceFail: cfg.aiVoiceFail,
-  };
+  return { aiThinkMs: cfg.aiThinkMs };
 }
 makeTransport();
 
-const voice = new VoicePlayer({
-  catalog: voiceCatalog,
-  fetchAi: (id, signal) => fw.fetchVoice(id, signal),
-  onChange: () => renderVoice(),
+const sound = new SoundPlayer({
+  catalog: soundCatalog,
+  load: async (key) => {
+    const r = await fetch(`../firmware/board/sounds/low/${key}.wav`);
+    if (!r.ok) throw new Error(`${key}: ${r.status}`);
+    return r.arrayBuffer();
+  },
+  onChange: () => renderSound(),
 });
-voice.tts = cfg.tts;
+sound.on = cfg.soundOn;
+for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => sound.unlock(), true);
 
 const logEntries = [];
 let logSeq = 0;
 const fw = new Firmware({
   transport,
-  voice,
+  sound,
   log: (e) => addLog(e),
   onChange: () => render(),
 });
@@ -316,15 +318,12 @@ const bind = (id, key, type = 'number') => {
     saveCfg();
     if (backend) Object.assign(backend.config, mockConfig());
     transport.latencyMs = cfg.latencyMs;
-    voice.tts = cfg.tts;
+    sound.on = cfg.soundOn;
   };
 };
 bind('cfgLatency', 'latencyMs');
 bind('cfgThink', 'aiThinkMs');
-bind('cfgVoiceMs', 'aiVoiceMs');
-bind('cfgVoiceChance', 'aiVoiceChance');
-bind('cfgVoiceFail', 'aiVoiceFail', 'checkbox');
-bind('cfgTts', 'tts', 'checkbox');
+bind('cfgSound', 'soundOn', 'checkbox');
 bind('cfgBackend', 'backend', 'text');
 bind('cfgUrl', 'url', 'text');
 bind('cfgBoardId', 'boardId', 'text');
@@ -358,7 +357,7 @@ function addLog(e) {
   logEntries.unshift(entry);
   if (logEntries.length > 500) logEntries.pop();
   renderLog();
-  noteVoice(e);
+  noteComplaint(e);
   if (e.status === 200) refreshGame();
 }
 
@@ -366,10 +365,10 @@ function addLog(e) {
 
 let complaint = false; // the last move was not accepted
 let gameInfo = null; // {game, fen, san}
-function noteVoice(e) {
+function noteComplaint(e) {
   if (e.status !== 200) return;
-  const said = (e.response.voice || []).map((v) => v.sys);
-  if (e.response.commit || said.length) complaint = said.includes('illegal_move');
+  const played = (e.response.voice || []).map((v) => v.sys);
+  if (e.response.commit || played.length) complaint = played.includes('illegal_move');
 }
 
 let refreshing = false; let refreshAgain = false;
@@ -403,7 +402,7 @@ function guidance() {
     case 'choose_side': return '白光要亮在白棋上：不對就按黑鍵換邊，對了按白鍵開始。想下黑棋就把黑棋擺在前面。';
     case 'await_player': {
       const first = g && g.fen.startsWith('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w');
-      return `${complaint ? voiceCatalog.illegal_move + ' ' : ''}輪到${turn}：走完白光亮了，按白鍵。`
+      return `${complaint ? '這步不能走，把棋子放回去再試一次。' : ''}輪到${turn}：走完白光亮了，按白鍵。`
         + (first ? '想換邊：按黑鍵。' : '按黑鍵再看一次電腦剛剛那步。想收回上一步：把棋子放回原位。');
     }
     case 'opponent_thinking': return '電腦思考中…';
@@ -548,12 +547,11 @@ function renderFaults() {
   $('faultQueue').textContent = transport.faults?.length ? transport.faults.join(', ') : '無';
 }
 
-function renderVoice() {
-  const cur = voice.current;
-  $('subtitle').className = cur?.kind?.startsWith('ai') ? 'ai' : '';
-  $('subtitleLabel').textContent = cur ? cur.label : '';
+function renderSound() {
+  const cur = sound.current;
+  $('subtitleLabel').textContent = cur ? cur.key : '';
   $('subtitleText').textContent = cur ? cur.text : '（安靜）';
-  $('voiceHistory').innerHTML = voice.history.map((h) => `<li>${h.at.toLocaleTimeString()} ${h.label} — ${h.result}</li>`).join('');
+  $('soundHistory').innerHTML = sound.history.map((h) => `<li>${h.at.toLocaleTimeString()} ${h.key} ${soundCatalog[h.key] ?? ''}</li>`).join('');
 }
 
 function fmtInput(i) {
@@ -570,7 +568,7 @@ function renderLog() {
     const what = e.path === '/v1/hello' ? 'hello' : `report seq=${req.seq}${req.input ? ' ' + fmtInput(req.input) : ''} ev=${req.events.length}`;
     const res = e.status === null ? `<span class="sterr">✗ ${e.error}</span>`
       : `<span class="${e.status === 200 ? 'st200' : 'sterr'}">${e.status}</span>`
-        + (e.status === 200 ? ` <span class="state">${e.response.state}</span>${e.response.commit ? ' commit' : ''}${e.response.voice ? ' 🔊' + e.response.voice.map((v) => v.sys || 'ai').join(',') : ''}`
+        + (e.status === 200 ? ` <span class="state">${e.response.state}</span>${e.response.commit ? ' commit' : ''}${e.response.voice ? ' 🔊' + e.response.voice.map((v) => v.sys).join(',') : ''}`
           : ` ${e.response?.error?.code ?? ''}`);
     const errs = [...(e.requestErrors || []), ...(e.responseErrors || [])];
     const sch = !schemas ? '' : errs.length ? `<span class="bad">schema ✗ ${errs.length}</span>` : '<span class="okschema">✓</span>';
@@ -586,10 +584,10 @@ function flash(msg) {
   $('subtitleLabel').textContent = '提示';
   $('subtitleText').textContent = msg;
   clearTimeout(flashTimer);
-  flashTimer = setTimeout(renderVoice, 2500);
+  flashTimer = setTimeout(renderSound, 2500);
 }
 
 // Power on: pieces already on the board at boot are not events.
 fw.primeSensors(Object.keys(world.pieces));
 fw.boot();
-renderVoice();
+renderSound();

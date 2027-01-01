@@ -36,9 +36,9 @@ const (
 	// waitPollFor how long it keeps asking after somebody last touched it.
 	waitPollMS  = 2000
 	waitPollFor = 10 * time.Minute
-	// startMS is how long the animation of a new game takes. The computer's first move waits
-	// for it.
-	startMS = 1500
+	// startMS is how long the computer's first move waits for the start: as long as the
+	// longer of the animation (1.5 s) and the sound game_start_<who> (2.5 s).
+	startMS = 2500
 	// settle is how long after the board went on by itself a press still means "done".
 	settle = 3 * time.Second
 	// tidyAt is how many pieces have to be off their squares to look like tidying up. No
@@ -63,7 +63,7 @@ type turn struct {
 
 	line     *rules.Line // the running game, nil without one
 	commit   bool
-	voice    []string
+	sounds   []string
 	anim     string
 	trail    *protocol.Trail
 	poll     int
@@ -92,7 +92,6 @@ func (m *Machine) Hello(ctx context.Context, s *State, r *protocol.HelloRequest)
 		err = t.run()
 	} else {
 		// Every power-on is a new game: nobody has to answer a question first.
-		t.say("hello")
 		t.newGame()
 	}
 	if err != nil {
@@ -216,7 +215,7 @@ func (t *turn) finish(sent []protocol.Event) *protocol.Response {
 			r.Trail.Path[i] = t.turnedSq(r.Trail.Path[i])
 		}
 	}
-	for _, k := range t.voice {
+	for _, k := range t.sounds {
 		r.Voice = append(r.Voice, protocol.Clip{Sys: k})
 	}
 	if t.settings {
@@ -226,7 +225,10 @@ func (t *turn) finish(sent []protocol.Event) *protocol.Response {
 	return r
 }
 
-func (t *turn) say(keys ...string) { t.voice = append(t.voice, keys...) }
+func (t *turn) play(keys ...string) { t.sounds = append(t.sounds, keys...) }
+
+// playWho plays the version of a sound that belongs to the opponent of this game.
+func (t *turn) playWho(key string) { t.play(key + "_" + t.Game.who()) }
 
 // done marks the events as absorbed.
 func (t *turn) done() { t.commit, t.events = true, nil }
@@ -243,8 +245,8 @@ func (t *turn) run() error {
 		if t.occ == protocol.StartOcc {
 			t.askSide()
 			t.anim = protocol.AnimReady
-		} else if t.confirm {
-			t.say("setup_start")
+		} else {
+			t.setupNote()
 		}
 	case PhaseSide:
 		t.done()
@@ -299,8 +301,15 @@ func (t *turn) newGame() {
 	if t.occ == protocol.StartOcc {
 		t.askSide()
 		t.anim = protocol.AnimReady
-	} else {
-		t.say("setup_start")
+	}
+}
+
+// setupNote plays a note when a missing piece was put on its square, higher for every piece
+// of a row.
+func (t *turn) setupNote() {
+	have := func(o protocol.Occ) int { return bits.OnesCount64(uint64(o & protocol.StartOcc)) }
+	if n := have(t.occ); n > have(t.turned(t.Session.LastOcc)) {
+		t.play(fmt.Sprintf("setup_%d", (n-1)%8+1))
 	}
 }
 
@@ -309,7 +318,7 @@ func (t *turn) newGame() {
 func (t *turn) askSide() {
 	t.Phase = PhaseSide
 	t.settled()
-	t.say("choose_side")
+	t.play("choose_side")
 }
 
 // side is what the player has. In a family game it means nothing.
@@ -329,17 +338,15 @@ func (t *turn) startPlay() {
 	t.anim = protocol.AnimStart
 	if t.opponentToMove() {
 		t.poll = startMS
-		t.say("game_start_black")
-	} else {
-		t.say("game_start")
 	}
+	t.playWho("game_start")
 }
 
-// meetOpponent applies the chosen opponent to a game without moves, and says who
-// it is after a card was used. It returns true if that started the game again.
+// meetOpponent applies the chosen opponent to a game without moves, which greets after a
+// card was used. It returns true if that started the game again.
 func (t *turn) meetOpponent() bool {
 	if t.Announce {
-		t.say("opponent_" + t.Opponent)
+		t.play("opponent_" + t.Opponent)
 		t.Announce = false
 	}
 	if t.Game == nil || t.Game.Result != "" {
@@ -439,14 +446,13 @@ func (t *turn) tidying(isMove bool) bool {
 	case !was:
 		t.Stray = false
 		t.clearIllegal()
-		t.say("setup_start")
 	case t.confirm:
 		t.Restore = !t.Restore
 		if t.Restore {
-			t.say("out_of_sync")
-		} else {
-			t.say("setup_start")
+			t.play("out_of_sync")
 		}
+	case !t.Restore:
+		t.setupNote()
 	}
 	return true
 }
@@ -517,8 +523,7 @@ func (t *turn) advance() error {
 	if !t.opponentToMove() {
 		t.playerIdle()
 		if made {
-			t.say("your_turn")
-			t.showCheck()
+			t.playerTurn()
 		}
 		return nil
 	}
@@ -537,27 +542,22 @@ func (t *turn) advance() error {
 		return nil
 	}
 	if len(uci) == 5 {
-		uci = uci[:4] + "q" // v1 only knows queens; the voice says so too
+		uci = uci[:4] + "q" // v1 only knows queens
 	}
-	mv, err := t.play(uci)
+	mv, err := t.makeMove(uci)
 	if err != nil {
 		return fmt.Errorf("opponent move: %w", err)
 	}
 	t.Step = &Step{From: mv.From, To: mv.To, Extra: mv.Extra, Capture: mv.Capture, Expected: t.line.Occ()}
-	if t.line.Len() > 1 { // the start already said so
-		t.sayStep()
-	}
+	t.playStep()
 	if mv.Promotion {
-		t.say("promote_queen")
-	}
-	if t.line.InCheck() && t.line.End() == "" {
-		t.say("check")
+		t.play("promote_queen")
 	}
 	t.checkStray()
 	return nil
 }
 
-func (t *turn) play(uci string) (rules.Move, error) {
+func (t *turn) makeMove(uci string) (rules.Move, error) {
 	if err := t.line.Play(uci); err != nil {
 		return rules.Move{}, err
 	}
@@ -596,29 +596,33 @@ func (t *turn) stepDone() bool {
 		(!t.Step.Capture || landed(t.events, t.Step.From, t.Step.To) || t.overflow || t.confirm)
 }
 
-// repeatStep says again what we are waiting for, unless something was just said.
+// repeatStep plays again what we are waiting for, unless there is a sound already.
 func (t *turn) repeatStep() {
 	switch {
-	case len(t.voice) > 0:
+	case len(t.sounds) > 0:
 	case t.Stray:
-		t.say("out_of_sync")
+		t.play("out_of_sync")
 	default:
-		t.sayStep()
+		t.playStep()
 	}
 }
 
-func (t *turn) sayStep() {
+func (t *turn) playStep() {
 	if t.Step.Capture && lastIndex(t.events, t.Step.To, protocol.Lift) < 0 {
-		t.say("opponent_captures")
+		t.playWho("opponent_captures")
 	} else {
-		t.say("opponent_moved")
+		t.playWho("opponent_moved")
 	}
 }
 
-// showCheck runs a red light from the attacker to the king once the player has to answer.
-func (t *turn) showCheck() {
+// playerTurn tells the player at the board to move. In check a red light runs from the
+// attacker to the king.
+func (t *turn) playerTurn() {
 	if p := t.line.CheckPath(); p != nil {
 		t.trail = &protocol.Trail{Path: p, C: red, Times: 2}
+		t.playWho("check")
+	} else {
+		t.playWho("your_turn")
 	}
 }
 
@@ -649,7 +653,7 @@ func (t *turn) checkStray() {
 	}
 	stray := (t.occ^t.Base)&^ok != 0
 	if stray && !t.Stray {
-		t.say("out_of_sync")
+		t.play("out_of_sync")
 	}
 	t.Stray = stray
 }
@@ -673,7 +677,11 @@ func (t *turn) endGame(reason string) {
 	}
 	t.Phase = PhaseOver
 	t.settled()
-	t.say(t.Game.Result)
+	if t.Game.Result == ResultDraw {
+		t.play("draw")
+	} else {
+		t.playWho(t.Game.Result)
+	}
 	if t.Game.Result == ResultWin {
 		t.anim = protocol.AnimCelebrate
 	}
@@ -708,20 +716,25 @@ func (t *turn) findMove() *rules.Move {
 }
 
 func (t *turn) confirmMove(m rules.Move) error {
-	mv, err := t.play(m.UCI)
+	mv, err := t.makeMove(m.UCI)
 	if err != nil {
 		return err
 	}
 	t.Base = t.occ
 	t.done()
-	if mv.Promotion {
-		t.say("promote_queen")
-	}
-	if t.line.InCheck() && t.line.End() == "" {
-		t.say("check")
-	}
-	if !t.opponentToMove() && t.line.End() == "" {
-		t.showCheck()
+	if t.line.End() == "" {
+		if mv.Capture {
+			t.playWho("player_captures")
+		}
+		if mv.Promotion {
+			t.play("promote_queen")
+		}
+		switch {
+		case !t.opponentToMove(): // two players: the other one is next
+			t.playerTurn()
+		case t.line.InCheck():
+			t.playWho("player_checks")
+		}
 	}
 	return t.advance()
 }
@@ -744,14 +757,14 @@ func (t *turn) rejectMove() {
 		if missing := t.missing(legal); missing != 0 {
 			t.clearIllegal()
 			t.Missing = missing
-			t.say("out_of_sync")
+			t.play("out_of_sync")
 			return
 		}
 	}
 	t.Illegal, t.IllegalSq = true, wrong
-	t.say("illegal_move")
+	t.play("illegal_move")
 	if t.line.InCheck() {
-		t.say("check") // the usual reason why a normal-looking move is not allowed
+		t.playWho("check") // the usual reason why a normal-looking move is not allowed
 	}
 }
 

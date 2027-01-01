@@ -15,11 +15,14 @@
   - Easy to go back: the image runs anywhere, storage is still behind an interface.
 - v1 move confirmation: physical confirm button (two buttons since 2026-12-31, see below).
 - Board <-> backend protocol v1 (2026-12-13), see `protocol/README.md`:
-  single `POST /v1/report` for every change + `POST /v1/hello` + `GET /v1/voice/{id}`;
+  single `POST /v1/report` for every change + `POST /v1/hello`;
   `boot_id` + `seq` for idempotent retries; `commit` flag clears the board's event buffer;
   bearer token + `X-Board-Id`; v1 always promotes to queen.
-- Voice is split: pre-recorded system voices in flash (`protocol/system-voices.md`, work offline)
-  and AI character lines via LLM + TTS fetched from the backend.
+- Sound effects only (I-Fan, 2027-01-01): no spoken lines, no AI voice, no music. Replaces the
+  split into system voices and AI lines. Catalog: `protocol/sounds.md`.
+  - I-Fan picked the chimes set at the low pitch, made from CC0 recordings (`firmware/board/sounds/`).
+    The same set five semitones higher is included in case the speaker is too weak.
+  - Plain WAV data in a flash partition of its own (about 3.5 MB), read in place: no decoder and no file system.
 - Offline: every response carries the current `game` so the board can take over locally;
   an offline game is not merged back mid-game in v1.
 - Square size 40 mm; skip the breadboard experiment and test on the first sensor strip PCB (2026-12-25).
@@ -58,6 +61,9 @@
   Maintained by Espressif, same code for C3 and S3, builds from the command line or Docker.
 
 ## Open
+- [ ] Sound: listen on the real speaker, choose between `low` and `mid`, set the volume.
+- [ ] Lights that replace words: promotion, draw, lost network, "get an adult", the red line again after a
+  move refused because of check, who won a two-player game. Each already has its sound.
 - [ ] Firmware, lights: `trail`, `fx` `breathe` / `glow`, `anim` `ready` / `start` (protocol §5). Until then
   it shows the plain `leds`, which are enough to play.
 - [ ] Network delay. Every light after a lift comes from the backend: 80 ms debounce + one round trip.

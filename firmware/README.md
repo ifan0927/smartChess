@@ -8,6 +8,7 @@
 |---|---|
 | `components/sensor_strip/` | 感測板驅動：讀 Hall 感測器、去抖動、控制 LED、限制 LED 電流。支援 1–8 條板 |
 | `components/board_link/` | 棋盤和後端的協定邏輯：重試、重新同步、離線 |
+| `components/sound/` | 播放音效：從 flash 讀、混音、送到喇叭放大器 |
 | `board/` | [棋盤主韌體](board/README.md)：Wi-Fi、跟後端溝通、斷線重試。棋子先用序列埠指令模擬 |
 | `strip-test/` | [感測板測試韌體](strip-test/README.md)：放磁鐵的格子亮燈 |
 
