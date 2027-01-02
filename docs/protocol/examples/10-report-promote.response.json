@@ -1,0 +1,5 @@
+{"state":"promote","commit":true,
+ "leds":[{"sq":"a8","c":"#FF0000","fx":"blink"}],
+ "voice":[{"sys":"player_captures_easy"},{"sys":"promote_queen"}],
+ "anim":"promote","anim_at":"a8",
+ "game":{"id":"g_20270101_01","fen":"Qn1qkb1r/2pppppp/5n2/8/8/8/1PPPPPPP/RNBQKBNR b KQk - 0 5","side":"w","mode":"vs_ai","level":0}}

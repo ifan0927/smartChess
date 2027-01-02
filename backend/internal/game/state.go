@@ -28,12 +28,14 @@ const (
 	PhaseSide  = "side"  // all pieces are there: where is white?
 	PhasePlay  = "play"  // a game is running
 	PhaseOver  = "over"  // showing the result
+	PhaseFree  = "free"  // two people play on their own, the board only makes light effects
 )
 
 // Modes of play.
 const (
 	ModeVsAI      = "vs_ai"
 	ModeTwoPlayer = "two_player"
+	ModeFree      = "free"
 )
 
 // Opponents, one per character card.
@@ -41,7 +43,8 @@ const (
 	OpponentBeginner = "beginner" // knows the rules, not much more
 	OpponentEasy     = "easy"
 	OpponentStrong   = "strong"
-	OpponentFamily   = "family" // two people at the board
+	OpponentFamily   = "family" // two people at the board, who still learn the rules
+	OpponentTwo      = "two"    // two people who know them: no help, no judging
 )
 
 // Levels are the computer characters in the protocol and in saved games, so the numbers
@@ -73,6 +76,7 @@ var opponents = map[string]struct {
 	OpponentEasy:     {ModeVsAI, LevelEasy},
 	OpponentStrong:   {ModeVsAI, LevelStrong},
 	OpponentFamily:   {ModeTwoPlayer, 0},
+	OpponentTwo:      {ModeFree, 0},
 }
 
 // ValidOpponent reports whether name is one of the opponents.
@@ -104,6 +108,9 @@ type State struct {
 	Base protocol.Occ `json:"base"`
 	// Step is the opponent's move while the player still has to make it on the board.
 	Step *Step `json:"step,omitempty"`
+	// Swap is the square of a pawn that has reached the last rank and has to be exchanged
+	// for a queen before the game goes on.
+	Swap *protocol.Square `json:"swap,omitempty"`
 	// Stray is set while pieces that are not part of Step are out of place.
 	Stray bool `json:"stray,omitempty"`
 	// Illegal is set after a rejected move, until the wrong piece is picked up again.

@@ -1,0 +1,5 @@
+{"state":"await_player","commit":true,
+ "leds":[{"sq":"e1","c":"#FF0000"},{"sq":"g2","c":"#664C00"}],
+ "voice":[{"sys":"check_beginner"}],
+ "anim":"check","anim_at":"e1",
+ "game":{"id":"g_20270101_01","fen":"rnb1kbnr/pppp1ppp/8/4p3/5P1q/P7/1PPPP1PP/RNBQKBNR w KQkq - 1 3","side":"w","mode":"vs_ai","level":2}}

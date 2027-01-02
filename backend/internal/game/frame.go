@@ -29,6 +29,18 @@ var smile = [8]string{
 	"..####..",
 }
 
+// draw is the face for a game without a winner.
+var draw = [8]string{
+	"..####..",
+	".#....#.",
+	"#.#..#.#",
+	"#......#",
+	"#.####.#",
+	"#......#",
+	".#....#.",
+	"..####..",
+}
+
 // frame is a full LED frame: one LED per square, the last write wins.
 type frame struct{ leds []protocol.LED }
 
@@ -63,6 +75,8 @@ func (f *frame) diff(occ, target protocol.Occ) {
 
 func (t *turn) protocolState() string {
 	switch {
+	case t.Phase == PhaseFree:
+		return protocol.StateFreePlay
 	case t.Phase == PhaseSetup:
 		return protocol.StateSetup
 	case t.Phase == PhaseSide:
@@ -73,6 +87,8 @@ func (t *turn) protocolState() string {
 		return protocol.StateOutOfSync
 	case t.Tidying:
 		return protocol.StateSetup
+	case t.Swap != nil:
+		return protocol.StatePromote
 	case t.Step != nil:
 		if t.Stray {
 			return protocol.StateOutOfSync
@@ -96,14 +112,12 @@ func (t *turn) frame() []protocol.LED {
 			f.set(sq, white, false)
 		}
 	case protocol.StateGameOver:
-		if t.Game.Result == ResultWin {
-			for sq := range protocol.Square(64) {
-				if smile[7-sq/8][sq%8] == '#' {
-					f.set(t.turnedSq(sq), yellow, false)
-				}
-			}
-		} else if t.Game.Loser != "" {
-			f.set(t.line.King(t.Game.Loser), red, false)
+		t.resultFrame(f)
+	case protocol.StatePromote: // the pawn goes, the queen comes
+		if t.occ.Has(*t.Swap) {
+			f.set(*t.Swap, red, true)
+		} else {
+			f.set(*t.Swap, green, false)
 		}
 	case protocol.StateAwaitOpponentSync, protocol.StateOutOfSync:
 		if t.Tidying {
@@ -115,6 +129,31 @@ func (t *turn) frame() []protocol.LED {
 		t.playerFrame(f)
 	}
 	return f.leds
+}
+
+func (t *turn) resultFrame(f *frame) {
+	face := func(rows [8]string) {
+		for sq := range protocol.Square(64) {
+			if rows[7-sq/8][sq%8] == '#' {
+				f.set(t.turnedSq(sq), yellow, false)
+			}
+		}
+	}
+	switch {
+	case t.Game.Result == ResultDraw:
+		face(draw)
+	case t.Game.Result == ResultWin && t.Game.Mode == ModeVsAI:
+		face(smile)
+	case t.Game.Result == ResultWin: // two people: whose pieces have won?
+		for _, sq := range t.occ.Squares() {
+			if t.line.ColorAt(sq) != t.Game.Loser {
+				f.set(sq, yellow, false)
+			}
+		}
+		fallthrough
+	default:
+		f.set(t.line.King(t.Game.Loser), red, false)
+	}
 }
 
 // stepTrail shows the way of the opponent's move until the player picks the piece up.

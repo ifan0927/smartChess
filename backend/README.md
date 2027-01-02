@@ -42,7 +42,7 @@ log 出現 `using Maia` 就對了。沒有指定 Maia 時用 Stockfish（`brew i
 | `-addr` / `PORT` | 監聽位址 |
 | `-max-searches` | 引擎同時最多算幾步，所有棋盤合計（預設 1） |
 | `BOARD_TOKENS` | `棋盤id:token,棋盤id:token`。沒有 `-dev` 時必填，token 至少 24 個字元 |
-| `CARDS` | 角色卡：`code:棋盤id:對手,…`，對手是 `beginner`、`easy`、`strong`、`family`。見下面 |
+| `CARDS` | 角色卡：`code:棋盤id:對手,…`，對手是 `beginner`、`easy`、`strong`、`family`（一起學）、`two`（兩個人自己下）。見下面 |
 | `CORS_ORIGINS` | 允許的模擬器來源，逗號分隔（`-dev` 時 localhost 都可以） |
 
 ## 角色卡
@@ -51,11 +51,11 @@ log 出現 `using Maia` 就對了。沒有指定 Maia 時用 Stockfish（`brew i
 
 ```bash
 go run ./cmd/server -new-cards nephew-01
-# 印出 CARDS 的內容，四張卡各一個隨機 code。放進環境變數（這是秘密，不要 commit），
+# 印出 CARDS 的內容，五張卡各一個隨機 code。放進環境變數（這是秘密，不要 commit），
 # 再把 https://<後端>/c/<code> 寫進卡片。
 ```
 
-- 還沒走第一步：棋盤最慢 2 秒內換好並說出名字。已經開始下：下一盤才換。
+- 還沒走第一步：棋盤最慢 2 秒內換好並播對手的招呼音效。已經開始下：下一盤才換。
 - 卡片只換對手。下白棋還是黑棋，擺好後在棋盤上用按鈕選。
 - code 只能換那塊棋盤的對手和哪一邊，看不到棋局。外流或卡片不見了，從 `CARDS` 拿掉就失效。
 - 開網頁（GET）不會改變任何東西，要網頁裡的程式送 POST 才算，所以通訊軟體的預覽不會換到對手。

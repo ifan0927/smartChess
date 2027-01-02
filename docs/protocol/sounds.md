@@ -31,6 +31,9 @@ At once and without the backend, also offline.
 | `online` | 網路好了 | The first answer after that |
 | `need_adult` | 請大人幫忙 | 401 / 426 |
 
+In free play (§8.9 of the README) the board also plays `player_captures_family`, `game_start_family` and
+`win_family` itself, and neither `offline_mode` nor `online`.
+
 ## Sent by the backend
 
 | Key | Meaning | Played when |
@@ -39,7 +42,7 @@ At once and without the backend, also offline.
 | `choose_side` | 選白棋在哪一邊 | All pieces are in place |
 | `illegal_move` | 這步不能走 | Illegal move. In check, `check_<who>` follows |
 | `out_of_sync` | 有棋子跑掉了 | Entering `out_of_sync`, or a press while pieces are gone |
-| `promote_queen` | 升變成皇后 | Promotion (v1 always queen) |
+| `promote_queen` | 升變成皇后 | State `promote`: the pawn waits to be exchanged (v1 always queen). Again with the choose button |
 | `draw` | 和棋 | Any draw |
 
 With the opponent's instrument: `<who>` is `beginner` (glockenspiel), `easy` (marimba), `strong`
@@ -47,12 +50,12 @@ With the opponent's instrument: `<who>` is `beginner` (glockenspiel), `easy` (ma
 
 | Key | Meaning | Played when |
 |---|---|---|
-| `opponent_<who>` | 對手打招呼 | After a character card |
+| `opponent_<who>` | 對手打招呼 | After a character card. The card `two` uses `opponent_family` |
 | `game_start_<who>` | 開局 | A new game started. About 2.5 s: the computer's first move waits for it (`poll_ms`, §4.2 of the README) |
 | `opponent_moved_<who>` | 對手走棋 | Opponent move shown. Not for `family` |
 | `opponent_captures_<who>` | 對手要吃子 | The same, if the opponent captures. Not for `family` |
 | `your_turn_<who>` | 換你走 | The opponent's move was made on the board. `family`: a move was confirmed |
-| `check_<who>` | 你被將軍 | Instead of `your_turn_<who>` in check, together with the red `trail` |
+| `check_<who>` | 你被將軍 | Instead of `your_turn_<who>` in check, together with `anim:"check"` |
 | `player_captures_<who>` | 你吃子 | The player's capture was confirmed |
 | `player_checks_<who>` | 你將軍對手 | The player's move gives check. Not for `family`, which plays `check_family` |
 | `win_<who>` | 你贏了 | Player wins; `family`: checkmate |

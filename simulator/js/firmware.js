@@ -2,7 +2,8 @@
 // one request in flight, debounced squares, full occ + events since the last commit,
 // knob deltas summed, timeouts, retry with backoff (same seq), offline after ~30 s.
 
-import { occFromSquares, occToHex } from './occ.js';
+import { START_OCC, occFromSquares, occToHex } from './occ.js';
+import { ANIMS, CAPTURE, LIFT, PLACE, at } from './effects.js';
 
 export const FW_VERSION = 'sim-0.1.0';
 export const VOICE_PACK = 1;
@@ -14,7 +15,8 @@ const OFFLINE_AFTER_MS = 30000;
 const RECONNECT_MS = 15000; // no local engine here, so keep trying to get back online
 const EVENT_BUFFER = 128;
 /** Duration of the animations that play once, in ms. */
-const ONE_SHOT = { celebrate: 3000, ready: 1700, start: 1500 };
+const ONE_SHOT = Object.fromEntries(Object.entries(ANIMS).filter(([, a]) => a.len < Infinity).map(([k, a]) => [k, a.len * 1000]));
+const MAX_EFFECTS = 3; // at the same time
 const BACKOFF = [1000, 2000, 4000, 8000];
 
 const randomHex = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n / 2)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -37,6 +39,8 @@ export class Firmware {
     this.debounce = new Map(); // sq -> timer
     this.raw = new Set(); // raw sensor state
     this.powered = false;
+    this.free = false; // free play; kept in flash, so that it also works without a network
+    this.placeFx = 0; // index in PLACE
   }
 
   /** Physical sensor change (from the UI). */
@@ -51,13 +55,58 @@ export class Firmware {
       if (!this.powered) return;
       const id = ++this.eventId;
       if (now) this.lifted.delete(sq); else this.lifted.set(sq, id);
+      this.touchedAt = performance.now();
       this.sound.play(now ? 'place' : 'lift');
+      this.#decorate(sq, now);
       this.onChange();
       this.events.push({ id, sq, op: now ? 'place' : 'lift', t: Math.round(performance.now() - this.t0) });
       if (this.events.length > EVENT_BUFFER) { this.events.shift(); this.overflow = true; }
       this.dirty = true;
       this.pump();
     }, DEBOUNCE_MS));
+  }
+
+  /** The light effect of a sensor change. Needs no answer from the backend. */
+  #decorate(sq, placed) {
+    if (this.freeAnim) this.freeAnim = null;
+    if (!placed) {
+      this.inHand.push(sq);
+      this.#effect(LIFT, sq);
+      return;
+    }
+    const others = this.inHand.filter((s) => s !== sq);
+    const replaced = others.length < this.inHand.length; // this square was emptied first
+    this.inHand = [];
+    this.effects = this.effects.filter((e) => e.effect !== LIFT);
+    if (this.free && this.occ === START_OCC) {
+      this.freeAnim = { name: 'start', since: performance.now() };
+      this.sound.play('game_start_family');
+    } else if (!replaced) this.#effect(PLACE[this.free ? this.placeFx : 0], sq, others.at(-1));
+    else if (others.length) {
+      this.#effect(CAPTURE, sq, others.at(-1));
+      if (this.free) this.sound.play('player_captures_family'); // else the backend says so after the press
+    } // else: only straightened a piece
+  }
+
+  #effect(effect, sq, from) {
+    const now = performance.now();
+    this.effects = this.effects.filter((e) => now - e.since < e.effect.len * 1000);
+    this.effects.push({ effect, since: now, c: { ...at(sq), from: from ? at(from) : undefined } });
+    this.effects = this.effects.slice(-MAX_EFFECTS);
+  }
+
+  /** The buttons in free play. */
+  #freeInput(src) {
+    this.effects = []; this.freeAnim = null;
+    if (src === 'clock') {
+      this.freeAnim = { name: 'celebrate', since: performance.now() };
+      this.sound.play('win_family');
+    }
+    if (src === 'choose') {
+      this.placeFx = (this.placeFx + 1) % PLACE.length;
+      this.#effect(PLACE[this.placeFx], 'e5', 'b2');
+    }
+    this.onChange();
   }
 
   /** Initial sensor state without events (pieces already on the board at power-on). */
@@ -74,6 +123,11 @@ export class Firmware {
     this.t0 = performance.now();
     this.events = [];
     this.eventId = 0;
+    this.inHand = []; // squares emptied since a piece was last put down
+    this.effects = []; // running decoration: {effect, since, c}
+    this.freeAnim = null; // {name, since}
+    this.touchedAt = this.t0;
+    this.animAt = this.ledsAt = this.trailAt = this.t0;
     this.lifted = new Map(); // sq -> id of a lift the backend has not answered yet (local light)
     this.overflow = false;
     this.inputs = [];
@@ -113,6 +167,8 @@ export class Firmware {
   input(inp) {
     if (!this.powered) return;
     if (inp.src !== 'knob') this.sound.play('press');
+    this.touchedAt = performance.now();
+    if (this.free) this.#freeInput(inp.src);
     if (this.status !== 'online') return; // a stale press must not fire later
     const last = this.inputs[this.inputs.length - 1];
     if (inp.event === 'rotate' && last && last.event === 'rotate') {
@@ -189,7 +245,7 @@ export class Firmware {
 
       if (res && res.status === 200) {
         this.failingSince = null;
-        if (this.wasOffline) this.sound.play('online');
+        if (this.wasOffline && !this.free) this.sound.play('online');
         this.wasOffline = false;
         this.effect = null;
         if (path === '/v1/hello') {
@@ -221,7 +277,7 @@ export class Firmware {
         this.status = 'offline';
         this.effect = 'offline';
         this.inputs = [];
-        if (!this.wasOffline) this.sound.play('offline_mode');
+        if (!this.wasOffline && !this.free) this.sound.play('offline_mode');
         this.wasOffline = true;
         this.reconnectTimer = setTimeout(() => { if (gen === this.gen) this.reconnect(); }, RECONNECT_MS);
         break;
@@ -248,6 +304,7 @@ export class Firmware {
       this.settings = { ...this.settings, ...resp.settings };
       this.sound.volume = this.settings.volume;
     }
+    this.free = resp.state === 'free_play';
     // A one-shot animation or trail goes on while the lights below it stay the same.
     const old = this.frame;
     const same = JSON.stringify(old.leds) === JSON.stringify(resp.leds);
@@ -256,9 +313,10 @@ export class Firmware {
     this.frame = {
       state: resp.state, leds: resp.leds, game: resp.game ?? null,
       anim: keepAnim ? old.anim : resp.anim || null,
+      anim_at: keepAnim ? old.anim_at : resp.anim_at || null,
       trail: keepTrail ? old.trail : resp.trail || null,
     };
-    if (!same) this.ledsAt = performance.now(); // "glow" counts from here
+    if (!same) this.ledsAt = this.touchedAt = performance.now(); // "glow" counts from here
     if (!keepAnim) this.animAt = performance.now();
     if (!keepTrail && JSON.stringify(old.trail) !== JSON.stringify(this.frame.trail)) this.trailAt = performance.now();
     if (resp.trail?.times) this.trailAt = performance.now();

@@ -348,6 +348,33 @@ func (b *board) trail() string {
 	return strings.Join(out, " ")
 }
 
+// anim is the animation with its square, for example "check e8".
+func (b *board) anim() string {
+	if b.last.AnimAt == nil {
+		return b.last.Anim
+	}
+	return b.last.Anim + " " + b.wire(*b.last.AnimAt).String()
+}
+
+// swap exchanges a promoted pawn for a queen if the board asks for it.
+func (b *board) swap() {
+	b.t.Helper()
+	if b.last.State != "promote" {
+		return
+	}
+	s := b.state().Swap.String()
+	if b.led(s) != ledRed || b.anim() != "promote "+s {
+		b.t.Fatalf("swap not shown\n%s", b.raw)
+	}
+	p := b.lift(s)
+	b.report(nil)
+	if b.last.State != "promote" || b.led(s) != ledGreen {
+		b.t.Fatalf("queen not asked for\n%s", b.raw)
+	}
+	b.place(s, chess.NewPiece(chess.Queen, p.Color()))
+	b.report(nil)
+}
+
 func (b *board) state() *game.State {
 	s, _, err := b.srv.Store.Load(context.Background(), "sim-1")
 	if err != nil {
@@ -442,6 +469,7 @@ func (b *board) play(moves string) {
 		if n := b.state().Game.Moves; len(n) == 0 || n[len(n)-1] != m {
 			b.t.Fatalf("move %s was not accepted: %s %v", m, b.last.State, b.sounds())
 		}
+		b.swap()
 	}
 }
 
