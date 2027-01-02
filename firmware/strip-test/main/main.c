@@ -199,7 +199,7 @@ void app_main(void)
     };
     ESP_ERROR_CHECK(sensor_strip_new(&config, &strip));
     if (CONFIG_STRIP_TEST_STATUS_LED_GPIO >= 0) {
-        ESP_ERROR_CHECK(led_chain_new(CONFIG_STRIP_TEST_STATUS_LED_GPIO, &status_led));
+        ESP_ERROR_CHECK(led_chain_new(CONFIG_STRIP_TEST_STATUS_LED_GPIO, 1, &status_led));
     }
     print_help();
 

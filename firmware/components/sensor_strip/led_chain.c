@@ -17,7 +17,7 @@ struct led_chain {
     rmt_encoder_handle_t encoder;
 };
 
-esp_err_t led_chain_new(int gpio, led_chain_handle_t *out)
+esp_err_t led_chain_new(int gpio, int mem_blocks, led_chain_handle_t *out)
 {
     ESP_RETURN_ON_FALSE(out, ESP_ERR_INVALID_ARG, TAG, "no output handle");
     esp_err_t ret = ESP_OK;
@@ -28,8 +28,9 @@ esp_err_t led_chain_new(int gpio, led_chain_handle_t *out)
         .gpio_num = gpio,
         .clk_src = RMT_CLK_SRC_DEFAULT,
         .resolution_hz = RMT_HZ,
-        .mem_block_symbols = SOC_RMT_MEM_WORDS_PER_CHANNEL,
+        .mem_block_symbols = SOC_RMT_MEM_WORDS_PER_CHANNEL * mem_blocks,
         .trans_queue_depth = 1,
+        .intr_priority = 3, // refilling the memory is urgent: a gap of 80 us ends the frame
     };
     // Timing that suits both SK6812 and WS2812B: 0 = 0.3/0.9 us, 1 = 0.7/0.6 us (high/low).
     rmt_bytes_encoder_config_t encoder_config = {

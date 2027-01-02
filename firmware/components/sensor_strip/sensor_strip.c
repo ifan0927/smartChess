@@ -8,6 +8,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "led_chain.h"
+#include "soc/soc_caps.h"
 
 #define MCP_BASE_ADDR 0x20
 #define MCP_REG_IODIRA 0x00
@@ -74,7 +75,7 @@ esp_err_t sensor_strip_new(const sensor_strip_config_t *config, sensor_strip_han
         };
         ESP_GOTO_ON_ERROR(i2c_master_bus_add_device(s->bus, &dev_config, &s->mcp[i]), err, TAG, "I2C device");
     }
-    ESP_GOTO_ON_ERROR(led_chain_new(config->led_gpio, &s->leds), err, TAG, "LED chain");
+    ESP_GOTO_ON_ERROR(led_chain_new(config->led_gpio, SOC_RMT_TX_CANDIDATES_PER_GROUP - 1, &s->leds), err, TAG, "LED chain");
     *out = s;
     return ESP_OK;
 

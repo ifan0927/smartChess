@@ -108,6 +108,30 @@ esp_err_t app_config_wifi_remove(const char *ssid)
     return ESP_ERR_NOT_FOUND;
 }
 
+void app_config_load_settings(int *volume, int *brightness)
+{
+    uint8_t value;
+    if (nvs_get_u8(nvs, "volume", &value) == ESP_OK) {
+        *volume = value;
+    }
+    if (nvs_get_u8(nvs, "brightness", &value) == ESP_OK) {
+        *brightness = value;
+    }
+}
+
+bool app_config_free_play(void)
+{
+    uint8_t value = 0;
+    nvs_get_u8(nvs, "free_play", &value);
+    return value;
+}
+
+void app_config_save_free_play(bool on)
+{
+    nvs_set_u8(nvs, "free_play", on);
+    nvs_commit(nvs);
+}
+
 void app_config_save_settings(int volume, int brightness)
 {
     // NVS skips the write when the value has not changed.

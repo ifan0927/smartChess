@@ -19,6 +19,8 @@
 #define BOARD_LINK_OFFLINE_AFTER_MS 30000
 #define BOARD_LINK_RECONNECT_MS 15000
 
+#define BOARD_LINK_TRAIL_MS 1500          // one run of a trail and the pause after it
+
 #define BOARD_LINK_MAX_EVENTS 128
 #define BOARD_LINK_MAX_INPUTS 8
 #define BOARD_LINK_MAX_SOUNDS 8
@@ -72,14 +74,20 @@ typedef struct {
 } board_game_t;
 
 // What the board should show. Compare the *_rev counters to notice changes.
+// The times are in ms since boot. `*_since` is when a light begins: in the future while an
+// animation that plays once still hides it.
 typedef struct {
     uint32_t rev;               // +1 for every accepted response
     char state[24];             // for logs only
-    bool free_play;             // the board makes all lights and sounds itself (protocol 8.9)
+    bool free_play;             // the board makes all lights and sounds itself (protocol 8.9);
+                                // set it after board_link_init() to go on after a power-on
     board_led_t leds[64];       // the backend's frame, a1 = 0 ... h8 = 63; show board_link_led()
+    int64_t leds_since, leds_changed;
     board_anim_t anim;          // read it through board_link_anim()
     int anim_at;                // the square CHECK and PROMOTE are about, else -1
+    int64_t anim_since;
     board_trail_t trail;        // read it through board_link_trail()
+    int64_t trail_since;
     board_game_t game;          // last known game, for playing on offline
     uint32_t sound_rev;         // +1: play this list of keys (docs/protocol/sounds.md), 0 = silence
     int sound_count;

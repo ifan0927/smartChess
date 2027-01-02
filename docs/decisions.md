@@ -70,16 +70,13 @@
 
 ## Open
 - [ ] Sound: listen on the real speaker, choose between `low` and `mid`, set the volume.
-- [ ] Firmware, lights. The main firmware only prints the lights so far; `board_link` already parses `leds`, `fx`,
-  `trail`, `anim`, `anim_at` and free play. Still to do, in this order:
-  1. Drive the strips from the main firmware (the driver exists in the strip test). Plain `leds` are enough to play.
-  2. A frame loop (about 30 per second) next to the sensor scan. Measure how long it takes to send 64 LEDs.
-  3. `fx` and `trail` (`simulator/js/lights.js`), then the `anim` values and the board's own effects
-     (`simulator/js/effects.js` in C; the host test can compare both). Keep `strip_render()` and its 1.2 A limit.
-  4. Which light wins, capture detection, no effect for a piece put back (protocol §8.8).
-  5. Free play: buttons, start position, sounds, state in NVS (protocol §8.9).
-  6. Idle after 5 and 30 minutes, Wi-Fi sign and exclamation mark.
-  7. On the real board: purple and pink through the wood, brightness, dots beside the pieces.
+- [ ] Firmware, lights. Done 2027-01-02 in firmware 0.4.0, not yet on real hardware: strips, frame loop, effects
+  in C (`firmware/components/lights`, compared with the simulator), free play, idle, signs for trouble. Left,
+  on the real board:
+  1. Read the times that `show` prints: drawing and sending a frame, reading the strips. Calculated: 2.2 ms to
+     send 64 LEDs, 4 ms to read 8 strips at 100 kHz. Look for flicker while Wi-Fi is busy.
+  2. Purple and pink through the wood, brightness, dots beside the pieces. Fades have no gamma correction, so
+     dim colours may look brighter than on a screen.
 - [ ] Network delay. Every light after a lift comes from the backend: 80 ms debounce + one round trip.
   The backend itself needs 2–4 ms for it (measured locally, without Firestore); the round trip from
   the nephew's home is unknown. PR 8 already reuses the HTTPS connection. Proposed, in this order:

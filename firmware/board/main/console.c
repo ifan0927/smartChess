@@ -184,6 +184,12 @@ static int cmd_show(int argc, char **argv)
     return 0;
 }
 
+static int cmd_leds(int argc, char **argv)
+{
+    board.show_leds();
+    return 0;
+}
+
 esp_err_t console_start(const console_callbacks_t *callbacks)
 {
     static const esp_console_cmd_t commands[] = {
@@ -191,6 +197,7 @@ esp_err_t console_start(const console_callbacks_t *callbacks)
         {.command = "backend", .help = "Backend: backend <url> <board-id> <token>. Without arguments: show it", .func = cmd_backend},
         {.command = "restart", .help = "Restart the board", .func = cmd_restart},
         {.command = "show", .help = "Show pieces, lit squares and connection", .func = cmd_show},
+        {.command = "leds", .help = "Show the colour of every LED right now, effects included", .func = cmd_leds},
         {.command = "sound", .help = "Try the speaker: sound win_easy | sound volume <0-10>", .func = cmd_sound},
         {.command = "setup", .help = "Put all pieces on the start position", .func = cmd_setup},
         {.command = "clear", .help = "Take all pieces off the board", .func = cmd_clear},
