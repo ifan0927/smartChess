@@ -7,7 +7,6 @@
 
 #include "cJSON.h"
 
-#define TRAIL_RUN_MS 1500 // one run and the pause after it
 #define MAX_BACKOFF_MS 8000
 
 static int64_t backoff_ms(int failures)
@@ -234,6 +233,12 @@ static board_trail_t parse_trail(const cJSON *trail)
     return t;
 }
 
+static bool same_trail(const board_trail_t *a, const board_trail_t *b)
+{
+    return a->len == b->len && !memcmp(a->path, b->path, a->len) && a->r == b->r && a->g == b->g && a->b == b->b
+           && a->times == b->times;
+}
+
 static bool same_leds(const board_led_t a[64], const board_led_t b[64])
 {
     for (int i = 0; i < 64; i++) {
@@ -259,18 +264,33 @@ static void apply_lights(board_link_t *l, const cJSON *root, const cJSON *leds, 
     board_anim_t anim = lookup(str(root, "anim"), anims, 7);
     board_trail_t trail = parse_trail(cJSON_GetObjectItemCaseSensitive(root, "trail"));
 
-    bool unchanged = same_leds(frame, v->leds) && anim == BOARD_ANIM_NONE && !trail.len;
-    bool anim_playing = duration[v->anim] && now < l->anim_until;
-    bool trail_playing = v->trail.times && now < l->trail_until;
+    bool same = same_leds(frame, v->leds), new_trail = !same_trail(&trail, &v->trail);
+    bool keep_anim = same && anim == BOARD_ANIM_NONE && (!trail.len || !new_trail) && duration[v->anim]
+                     && now < l->anim_until;
+    bool keep_trail = same && anim == BOARD_ANIM_NONE && !trail.len && v->trail.times && now < l->trail_until;
     memcpy(v->leds, frame, sizeof(frame));
-    if (!(unchanged && anim_playing)) {
+    if (!keep_anim) {
+        if (anim != v->anim || duration[anim]) { // a loop goes on without a jump
+            v->anim_since = now;
+        }
         v->anim = anim;
         v->anim_at = board_square_parse(str(root, "anim_at"));
         l->anim_until = now + duration[anim];
     }
-    if (!(unchanged && trail_playing)) {
+    // LEDs and trail begin when the animation that hides them is over.
+    int64_t since = keep_anim || duration[anim] ? l->anim_until : now;
+    if (!same) {
+        v->leds_changed = now;
+    }
+    if (!same || duration[anim] || v->leds_since > since) {
+        v->leds_since = since;
+    }
+    if (!keep_trail) {
+        if (new_trail || trail.times || duration[anim] || v->trail_since > since) {
+            v->trail_since = since;
+        }
         v->trail = trail;
-        l->trail_until = now + (int64_t)trail.times * TRAIL_RUN_MS;
+        l->trail_until = v->trail_since + (int64_t)trail.times * BOARD_LINK_TRAIL_MS;
     }
     for (int sq = 0; sq < 64; sq++) {
         if (l->lift_id[sq] <= l->sent_event_id) {

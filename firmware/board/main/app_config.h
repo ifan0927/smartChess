@@ -33,4 +33,10 @@ int app_config_wifi(wifi_network_t out[WIFI_MAX_NETWORKS]);
 esp_err_t app_config_wifi_add(const char *ssid, const char *password); // replaces the same SSID
 esp_err_t app_config_wifi_remove(const char *ssid);
 
+// Leaves the values alone that were never saved.
+void app_config_load_settings(int *volume, int *brightness);
 void app_config_save_settings(int volume, int brightness);
+
+// Free play goes on after a power-on, even without a network.
+bool app_config_free_play(void);
+void app_config_save_free_play(bool on);

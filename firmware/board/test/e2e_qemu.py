@@ -23,6 +23,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.request
 
 BACKEND_DIR = pathlib.Path(os.environ.get("BACKEND_DIR", pathlib.Path(__file__).resolve().parents[3] / "backend"))
 START = "0xffff00000000ffff"
@@ -131,6 +132,12 @@ class Board:
             if re.search(pattern, line):
                 return line
 
+    def lights(self):
+        """What the LEDs show at this moment, effects included: {square: RRGGBB}."""
+        self.send("leds")
+        rows = [self.wait(rf"^rank{rank}( \S{{6}}){{8}}$").split() for rank in range(8, 0, -1)]
+        return {"abcdefgh"[i] + row[0][4:]: c for row in rows for i, c in enumerate(row[1:]) if c != "......"}
+
     def drain(self):
         while not self.lines.empty():
             self.wait("")
@@ -155,6 +162,7 @@ def test(board, proxy):
     step("first boot: set the backend over the console")
     board.wait("backend not set")
     board.wait("network up")
+    assert len(board.lights()) > 5  # the sunrise
     board.send(f"backend http://10.0.2.2:{proxy.server_port} nephew-01 dev")
     board.wait("not saved")  # no plain http for a real board
     board.send(f"backend http://10.0.2.2:{proxy.server_port} sim-qemu dev")
@@ -163,7 +171,7 @@ def test(board, proxy):
     board.wait("network up")
     board.wait("state=setup")
     hello = json.loads(proxy.requests[0][1])
-    assert hello["reason"] == "boot" and hello["fw"] == "0.3.0" and hello["occ"] == "0x" + "0" * 16, hello
+    assert hello["reason"] == "boot" and hello["fw"] == "0.4.0" and hello["occ"] == "0x" + "0" * 16, hello
 
     step("set up, choose the side with the black button, start, first move")
     board.send("setup")
@@ -187,6 +195,9 @@ def test(board, proxy):
     board.send("place e4")
     board.wait("state=await_player")
     assert board.leds == {"e4": "#FFFFFF~"}, board.leds
+    time.sleep(1.5)  # the cross of light is over
+    lit = board.lights()
+    assert set(lit) == {"e4"} and len(set(re.findall("..", lit["e4"]))) == 1, lit
     board.send("press")
     play_opponent_move(board)
 
@@ -216,7 +227,7 @@ def test(board, proxy):
     before = len(proxy.requests)
     proxy.faults = [(409, b'{"error":{"code":"need_hello","message":"injected"}}')]
     board.send("press")
-    board.wait("state=await_player")
+    time.sleep(2)  # the same screen again is not printed
     paths = [p for p, _, _, _ in proxy.requests[before:before + 3]]
     assert paths[:2] == ["/v1/report", "/v1/hello"], paths
     time.sleep(0.5)
@@ -232,6 +243,7 @@ def test(board, proxy):
     board.wait("sound=offline_mode", 50)
     assert time.time() - started > 25
     board.wait("connection=offline")
+    assert {"c8", "d8", "b7", "d2", "e3"} <= set(board.lights()), "the Wi-Fi sign"
     proxy.down = False
     board.wait("sound=online", 25)
     board.wait("connection=online")
@@ -250,6 +262,28 @@ def test(board, proxy):
     board.wait("network up")
     board.wait("state=setup")
     assert proxy.requests[-1][0] == "/v1/hello"
+
+    step("free play: lights and sounds of the board itself, also after a restart without a backend")
+    card = urllib.request.Request(f"http://127.0.0.1:{proxy.backend_port}/c/dev.two.sim-qemu", data=b"", method="POST")
+    assert urllib.request.urlopen(card, timeout=10).status == 200
+    board.send("place e5")
+    board.wait("state=free_play")
+    board.send("setup")
+    board.wait("sound=game_start_family")
+    assert all(c[:2] == c[4:] == "00" for c in board.lights().values()), "green"
+    board.send("move e2 e7")  # a capture
+    board.wait("sound=player_captures_family")
+    board.send("press")
+    board.wait("sound=win_family")
+    time.sleep(0.5)
+    proxy.down = True
+    board.send("restart")
+    board.wait("network up")
+    board.send("press")
+    board.wait("sound=win_family")
+    time.sleep(3.8)
+    lit = board.lights()
+    assert len(lit) == 26 and set(lit.values()) == {"FFBE00"}, lit  # the smile
 
 
 def main():

@@ -24,6 +24,48 @@ menu "Smart chessboard"
         default 38 if IDF_TARGET_ESP32S3
         default -1
 
+    config BOARD_STRIPS
+        int "Sensor strips (0 = none)"
+        range 0 8
+        default 8
+        help
+            The most that can be connected. Strips that do not answer are left out: type the
+            pieces of their ranks in the console. Strip n has address 0x20 + n - 1 and is the
+            n-th in the LED chain.
+
+    if BOARD_STRIPS > 0
+        config BOARD_STRIP_SDA_GPIO
+            int "Strip SDA GPIO"
+            default 16 if IDF_TARGET_ESP32S3
+            default 4
+        config BOARD_STRIP_SCL_GPIO
+            int "Strip SCL GPIO"
+            default 17 if IDF_TARGET_ESP32S3
+            default 5
+        config BOARD_STRIP_LED_GPIO
+            int "Strip LED data GPIO"
+            default 18 if IDF_TARGET_ESP32S3
+            default 6
+
+        config BOARD_LED_MAX_MA
+            int "Current of all strip LEDs together (mA)"
+            range 100 1200
+            default 1200 if IDF_TARGET_ESP32S3
+            default 200
+            help
+                Brighter frames are dimmed. 1200 is the limit of the main board, which has a
+                5 V 3 A supply and no fuse. 200 is for a strip on a 500 mA USB port.
+
+        config BOARD_STRIP_1_IS_RANK_8
+            bool "Strip 1 is on rank 8, the side away from the buttons"
+            default n
+        config BOARD_CELL_1_IS_A_FILE
+            bool "Cell 1, the connector end, is on the a-file"
+            default n
+            help
+                In the enclosure the connectors are on the right, so cell 1 is on the h-file.
+    endif
+
     config BOARD_SOUND
         bool "Sound (MAX98357A amplifier on I2S)"
         default y if IDF_TARGET_ESP32S3

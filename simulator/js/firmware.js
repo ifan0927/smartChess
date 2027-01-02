@@ -317,7 +317,7 @@ export class Firmware {
       trail: keepTrail ? old.trail : resp.trail || null,
     };
     if (!same) this.ledsAt = this.touchedAt = performance.now(); // "glow" counts from here
-    if (!keepAnim) this.animAt = performance.now();
+    if (!keepAnim && (ONE_SHOT[resp.anim] || resp.anim !== old.anim)) this.animAt = performance.now(); // loops go on
     if (!keepTrail && JSON.stringify(old.trail) !== JSON.stringify(this.frame.trail)) this.trailAt = performance.now();
     if (resp.trail?.times) this.trailAt = performance.now();
     if (ONE_SHOT[resp.anim]) {

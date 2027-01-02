@@ -9,7 +9,7 @@ static led_chain_handle_t led;
 
 void status_led_init(int gpio)
 {
-    if (gpio >= 0 && led_chain_new(gpio, &led) != ESP_OK) {
+    if (gpio >= 0 && led_chain_new(gpio, 1, &led) != ESP_OK) {
         ESP_LOGW("led", "status LED not available");
         led = NULL;
     }

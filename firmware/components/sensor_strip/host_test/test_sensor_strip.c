@@ -66,7 +66,7 @@ esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t d, const uint8_t *
     return ESP_OK;
 }
 
-esp_err_t led_chain_new(int gpio, led_chain_handle_t *out) { (void)gpio; *out = (void *)sent; return ESP_OK; }
+esp_err_t led_chain_new(int gpio, int mem_blocks, led_chain_handle_t *out) { (void)gpio, (void)mem_blocks; *out = (void *)sent; return ESP_OK; }
 esp_err_t led_chain_write(led_chain_handle_t c, const uint8_t *grb, size_t len)
 {
     (void)c;

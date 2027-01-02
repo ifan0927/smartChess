@@ -341,7 +341,8 @@ static void test_light_effects(void)
     CHECK(board_link_anim(&link, now) == BOARD_ANIM_READY && board_link_trail(&link, now));
     now += 700;
     CHECK(board_link_anim(&link, now) == BOARD_ANIM_NONE && board_link_trail(&link, now));
-    now += 1300;
+    CHECK(link.view.trail_since == now && link.view.leds_since == now); // they begin after the animation
+    now += 3000;
     CHECK(!board_link_trail(&link, now));
     // ... but other lights do.
     send_and_answer(HEAD LEDS_A ",\"anim\":\"start\"}");

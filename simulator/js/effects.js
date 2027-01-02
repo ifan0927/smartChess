@@ -1,5 +1,6 @@
 // What the board draws by itself: the light effects of docs/protocol/README.md §5 and §8.
-// This file is the reference for the firmware, which needs the same formulas in C.
+// This file is the reference for the firmware, which has the same formulas in C:
+// firmware/components/lights/. Change both, its host_test compares them.
 //
 // One RGB LED per square: x 0-7 = files a-h, y 0-7 = ranks 8-1 (y 7 is next to the buttons).
 // An effect is {len, f}: f(x, y, t, c) gives [r, g, b], 0-255, at t seconds; c has the square
@@ -15,8 +16,12 @@ const clamp = (v) => Math.max(0, Math.min(1, v));
 const mul = (c, f) => c.map((v) => v * clamp(f));
 const add = (...cs) => [0, 1, 2].map((i) => Math.min(255, cs.reduce((a, c) => a + c[i], 0)));
 const mix = (a, b, f) => a.map((v, i) => v + (b[i] - v) * clamp(f));
-/** Pseudo random 0-1. The firmware may use a table of its own. */
-const rnd = (a, b = 0) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
+/** Pseudo random 0-1 for whole numbers. Integer arithmetic, so the firmware gets the same numbers. */
+const rnd = (a, b) => {
+  let h = Math.imul(a + 1, 0x9E3779B1) ^ Math.imul(b + 1, 0x85EBCA6B);
+  h = Math.imul(h ^ (h >>> 15), 0x2C1B3C6D);
+  return ((h ^ (h >>> 16)) & 0xFFFF) / 65536;
+};
 const hue = (h) => [0, 8, 4].map((n) => { const k = (n + (h % 360) / 30) % 12; return 255 * (0.5 - 0.5 * Math.max(-1, Math.min(k - 3, 9 - k, 1))); });
 const dist = (x, y, c) => Math.hypot(x - c.x, y - c.y);
 /** Brightness at distance d of a ring with radius r that is w squares wide on either side. */
