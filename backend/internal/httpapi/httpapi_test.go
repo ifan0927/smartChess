@@ -1034,7 +1034,7 @@ func TestCardPage(t *testing.T) {
 
 func TestParseCards(t *testing.T) {
 	cards, err := ParseCards(NewCards("nephew-01"))
-	if err != nil || len(cards) != 5 {
+	if err != nil || len(cards) != 6 {
 		t.Fatal(cards, err)
 	}
 	code := strings.Repeat("x", 24)

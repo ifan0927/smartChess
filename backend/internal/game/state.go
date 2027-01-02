@@ -14,6 +14,7 @@
 package game
 
 import (
+	"cmp"
 	"encoding/json"
 	"time"
 
@@ -58,10 +59,19 @@ const (
 var tiers = [...]engine.Tier{LevelEasy: engine.Easy, LevelStrong: engine.Strong, LevelBeginner: engine.Beginner}
 
 // Steps are the settings of the computer characters, 1 to engine.Steps.
-type Steps struct{ Beginner, Easy, Strong int }
+type Steps struct {
+	Beginner int `json:"beginner,omitempty"`
+	Easy     int `json:"easy,omitempty"`
+	Strong   int `json:"strong,omitempty"`
+}
 
 // DefaultSteps are a guess, to be tuned with the real player.
 var DefaultSteps = Steps{Beginner: 3, Easy: 2, Strong: 1}
+
+// or returns s with its unset (zero) steps taken from def.
+func (s Steps) or(def Steps) Steps {
+	return Steps{cmp.Or(s.Beginner, def.Beginner), cmp.Or(s.Easy, def.Easy), cmp.Or(s.Strong, def.Strong)}
+}
 
 func (s Steps) strength(level int) engine.Strength {
 	step := [...]int{LevelEasy: s.Easy, LevelStrong: s.Strong, LevelBeginner: s.Beginner}[level]
@@ -91,8 +101,12 @@ const (
 
 // State is everything the backend remembers about one board.
 type State struct {
-	Settings    protocol.Settings `json:"settings"`
-	GameCounter int               `json:"game_counter"`
+	Settings protocol.Settings `json:"settings"`
+	// Unsent means that Settings changed since the board last got them.
+	Unsent bool `json:"unsent,omitempty"`
+	// Steps are the parents' choice for this board. Zero = Machine.Steps.
+	Steps       Steps `json:"steps,omitzero"`
+	GameCounter int   `json:"game_counter"`
 
 	// Opponent is who the next game is against. It stays until another card is used.
 	Opponent string `json:"opponent"`
@@ -136,7 +150,10 @@ type State struct {
 
 // Session tracks the board connection. Its squares are those of the board, never turned.
 type Session struct {
-	BootID   string          `json:"boot_id"`
+	BootID string `json:"boot_id"`
+	// SeenAt is when the board sent its last request. During a game it only sends one when
+	// something happens, so an old SeenAt does not mean that it is switched off.
+	SeenAt   time.Time       `json:"seen_at,omitzero"`
 	LastSeq  int64           `json:"last_seq"`
 	LastResp json.RawMessage `json:"last_resp,omitempty"`
 	LastOcc  protocol.Occ    `json:"last_occ"`
@@ -219,6 +236,28 @@ func (s *State) SelectOpponent(name string, now time.Time) bool {
 	s.Opponent, s.Announce, s.ActiveAt = name, true, now
 	return s.Waiting()
 }
+
+// ChangeSettings is what the parents' page does. nil and zero steps stay as they are. The
+// board gets the volume and brightness with its next response.
+func (s *State) ChangeSettings(volume, brightness *int, steps Steps) {
+	old := s.Settings
+	if volume != nil {
+		s.Settings.Volume = *volume
+	}
+	if brightness != nil {
+		s.Settings.Brightness = *brightness
+	}
+	s.Unsent = s.Unsent || s.Settings != old
+	s.Steps = steps.or(s.Steps)
+}
+
+// StepsApplyNow reports whether new steps count for the current game: it has no moves yet.
+func (s *State) StepsApplyNow() bool {
+	return s.Game == nil || s.Game.Result == "" && len(s.Game.Moves) == 0
+}
+
+// StepsOf returns the steps that the next game of a board gets.
+func (m *Machine) StepsOf(s *State) Steps { return s.Steps.or(m.Steps) }
 
 // turned converts an occupancy between the squares of the board and those of the game.
 func (s *State) turned(o protocol.Occ) protocol.Occ {

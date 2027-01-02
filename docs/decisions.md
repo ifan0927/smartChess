@@ -43,7 +43,7 @@
   ladder; a game keeps the strength it started with. Measurements, source and license: `opponents.md`.
 - Opponent before that, still the alternative: Stockfish when installed, otherwise a small built-in engine (also the fallback). The deployed
   backend must include Stockfish: the built-in "strong" level repeats its openings.
-- No knob (accepted 2026-12-26). Volume and brightness use defaults until the parents' web page.
+- No knob (accepted 2026-12-26). Volume and brightness are on the parents' settings page.
 - Simpler play flow for a child (I-Fan, 2026-12-31), replaces the menus of 2026-12-26:
   - Every power-on is a new game; a network loss still continues the game (resync).
   - A press confirms every move, no automatic acceptance. No long press.
@@ -65,10 +65,18 @@
   - Electrical: `protocol/README.md` §4.2; main board v0.2 has GPIO 4 (confirm) and GPIO 8 (choose).
 - Character cards (I-Fan, 2026-12-31): read by the parents' phones (NFC, web page of the
   backend), not wired to the board. A separate reader may follow and use the same endpoint.
+- Parents' settings page (I-Fan, 2027-01-01, after the mockup): a web page of the backend for the home
+  screen of the parents' phones, opened with its own NFC card (`protocol/README.md` §4.5). Strength of
+  the three opponents, volume, brightness, last sign of the board. No login: the secret is in the
+  address, because home-screen pages on the iPhone do not share storage with Safari. Not on it:
+  Wi-Fi (the board is offline then). Maybe later: changing the opponent, quiet hours, past games.
 - Firmware framework (2026-12-26, chosen by Claude, pending I-Fan's review): ESP-IDF v5.5 in C.
   Maintained by Espressif, same code for C3 and S3, builds from the command line or Docker.
 
 ## Open
+- [ ] Firmware: apply `settings.brightness` when the main firmware drives the strip LEDs (it is only
+  stored so far), and check that the darkest step is still visible through the wood.
+- [ ] Try the settings page on a real iPhone: NFC card, "Add to Home Screen", volume on the speaker.
 - [ ] Sound: listen on the real speaker, choose between `low` and `mid`, set the volume.
 - [ ] Firmware, lights. The main firmware only prints the lights so far; `board_link` already parses `leds`, `fx`,
   `trail`, `anim`, `anim_at` and free play. Still to do, in this order:

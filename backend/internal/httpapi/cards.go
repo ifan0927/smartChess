@@ -22,7 +22,11 @@ import (
 // and nothing else. Removing it from the configuration disables the card.
 
 // Card is what a code stands for.
+// Parent in place of an opponent marks the code of the settings page, see settings.go.
 type Card struct{ Board, Opponent string }
+
+// Parent marks the parents' card. It is no opponent: each kind of card only opens its own page.
+const Parent = "parent"
 
 // Cards finds the card of a code.
 type Cards interface {
@@ -44,7 +48,7 @@ type DevCards struct{}
 // Card implements Cards.
 func (DevCards) Card(_ context.Context, code string) (Card, bool) {
 	p := strings.SplitN(code, ".", 3)
-	if len(p) != 3 || p[0] != "dev" || !game.ValidOpponent(p[1]) ||
+	if len(p) != 3 || p[0] != "dev" || p[1] != Parent && !game.ValidOpponent(p[1]) ||
 		!strings.HasPrefix(p[2], "sim-") || !boardRe.MatchString(p[2]) {
 		return Card{}, false
 	}
@@ -70,7 +74,7 @@ func ParseCards(spec string) (StaticCards, error) {
 			return nil, fmt.Errorf("CARDS: the code of entry %d needs 20 to 64 letters or digits (use -new-cards)", i+1)
 		case !boardRe.MatchString(p[1]):
 			return nil, fmt.Errorf("CARDS: invalid board in entry %d", i+1)
-		case !game.ValidOpponent(p[2]):
+		case p[2] != Parent && !game.ValidOpponent(p[2]):
 			return nil, fmt.Errorf("CARDS: unknown opponent in entry %d", i+1)
 		}
 		if _, dup := cards[p[0]]; dup {
@@ -81,20 +85,23 @@ func ParseCards(spec string) (StaticCards, error) {
 	return cards, nil
 }
 
-// NewCards returns a CARDS value with fresh random codes, one card per opponent.
+// NewCards returns a CARDS value with fresh random codes: one card per opponent and the
+// parents' card.
 func NewCards(board string) string {
 	var out []string
-	for _, o := range []string{game.OpponentBeginner, game.OpponentEasy, game.OpponentStrong, game.OpponentFamily, game.OpponentTwo} {
+	for _, o := range []string{game.OpponentBeginner, game.OpponentEasy, game.OpponentStrong, game.OpponentFamily, game.OpponentTwo, Parent} {
 		out = append(out, rand.Text()+":"+board+":"+o)
 	}
 	return strings.Join(out, ",")
 }
 
-func (s *Server) card(r *http.Request) (Card, bool) {
+// card finds the card of a request: the parents' card or one with an opponent.
+func (s *Server) card(r *http.Request, parent bool) (Card, bool) {
 	if s.Cards == nil {
 		return Card{}, false
 	}
-	return s.Cards.Card(r.Context(), r.PathValue("code"))
+	c, ok := s.Cards.Card(r.Context(), r.PathValue("code"))
+	return c, ok && (c.Opponent == Parent) == parent
 }
 
 //go:embed card.html
@@ -104,15 +111,22 @@ var cardTmpl = template.Must(template.New("card").Parse(cardHTML))
 
 type cardView struct{ Opponent, Text string }
 
-func (s *Server) renderCard(w http.ResponseWriter, status int, v cardView) {
+// pageHeaders sets the headers of a page whose address is a secret, and returns the nonce for
+// its style and script.
+func pageHeaders(w http.ResponseWriter) string {
 	nonce := rand.Text()
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Robots-Tag", "noindex")
-	h.Set("Content-Security-Policy", "default-src 'none'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "+
+	h.Set("Content-Security-Policy", "default-src 'none'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; "+
 		"style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+"'")
+	return nonce
+}
+
+func (s *Server) renderCard(w http.ResponseWriter, status int, v cardView) {
+	nonce := pageHeaders(w)
 	w.WriteHeader(status)
 	_ = cardTmpl.Execute(w, struct {
 		cardView
@@ -123,7 +137,7 @@ func (s *Server) renderCard(w http.ResponseWriter, status int, v cardView) {
 // cardPage only shows the page. It must not change anything: messengers and browsers
 // fetch links for previews.
 func (s *Server) cardPage(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.card(r)
+	c, ok := s.card(r, false)
 	if ok && !s.allowCard(c.Board) || !ok && !s.allowAnonymous() {
 		s.renderCard(w, http.StatusTooManyRequests, cardView{Text: "太多人在碰卡片了，等一下再試"})
 		return
@@ -149,7 +163,7 @@ func (s *Server) useCard(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code}})
 	}
-	c, ok := s.card(r)
+	c, ok := s.card(r, false)
 	if ok && !s.allowCard(c.Board) || !ok && !s.allowAnonymous() {
 		fail(http.StatusTooManyRequests, "too_many")
 		return
