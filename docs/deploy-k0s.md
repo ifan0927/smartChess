@@ -26,7 +26,7 @@
 | 變數 | 必填 | 說明 |
 |---|---|---|
 | `BOARD_TOKENS` | 是，**Secret** | `nephew-01:<token>`，多塊棋盤用逗號分開。token 至少 24 個字元，太短或沒設會拒絕啟動。產生：`openssl rand -hex 24` |
-| `CARDS` | 選填，**Secret** | 角色卡。產生：`docker run --rm <image> -new-cards nephew-01` |
+| `CARDS` | 選填，**Secret** | 角色卡和家長卡（爸媽的設定頁）。產生：`docker run --rm <image> -new-cards nephew-01` |
 | `OPPONENT_BEGINNER`、`OPPONENT_EASY`、`OPPONENT_STRONG` | 選填 | 三種對手的強度，1 到 5，預設 3、2、1（`opponents.md`） |
 | `PORT`、`DATA_DIR`、`ENGINE`、`MAIA_DIR`、`GOMEMLIMIT` | 否 | 映像檔已經設好，不用改 |
 
@@ -164,6 +164,7 @@ Tunnel 後面看到的來源 IP 都一樣，所以後端不看 IP，照身分分
 |---|---|---|---|
 | 每塊棋盤（token 正確） | 每秒 10 次 | 50 次 | 503，棋盤會自動重試 |
 | 每塊棋盤的角色卡 | 每秒 1 次 | 10 次 | 429 |
+| 每塊棋盤的設定頁 | 每秒 5 次 | 30 次 | 429 |
 | 其他全部（token 或卡片代碼錯誤） | 合計每秒 20 次 | 40 次 | 503，卡片頁是 429 |
 
 有人狂送錯誤的 token 時，用的是最後一格的額度，不會影響棋盤。但是這擋不住「猜」：真正的防線是 token 夠長，依 IP 擋人交給 Cloudflare。

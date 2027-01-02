@@ -74,6 +74,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /c/{code}", s.cardPage)
 	mux.HandleFunc("POST /c/{code}", s.useCard)
 	mux.HandleFunc("GET /c/{$}", s.noCardPage)
+	mux.HandleFunc("GET /p/{code}", s.settingsPage)
+	mux.HandleFunc("GET /p/{code}/state", s.getSettings)
+	mux.HandleFunc("POST /p/{code}/state", s.setSettings)
+	mux.HandleFunc("GET /p/icon.png", settingsIcon)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	return s.cors(mux)
 }

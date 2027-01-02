@@ -278,6 +278,14 @@ document.querySelectorAll('[data-card]').forEach((b) => {
   };
 });
 
+// The parents' card opens their settings page, which only the real backend has.
+$('parentCard').onclick = () => {
+  if (backend) flash('設定頁要接 Go 後端才有');
+  else if (cfg.boardId.startsWith('sim-')) {
+    window.open(`${cfg.url.replace(/\/$/, '')}/p/dev.parent.${cfg.boardId}`, '_blank', 'noopener,width=390,height=844');
+  } else flash('正式的棋盤要用自己的家長卡網址');
+};
+
 $('btnHandToBox').onclick = () => { world.box.push(...world.hand); world.hand = []; world.sel = -1; saveWorld(); render(); };
 $('btnSetupAll').onclick = () => setupAll();
 $('btnSetupBlack').onclick = () => setupAll(true);

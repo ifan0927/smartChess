@@ -35,14 +35,14 @@ log 出現 `using Maia` 就對了。沒有指定 Maia 時用 Stockfish（`brew i
 |---|---|
 | `-engine` / `ENGINE` | `auto`（預設）、`builtin`，或 Stockfish 的路徑 |
 | `-maia` / `MAIA_DIR` | 解壓縮後的 maia3-uci 目錄。有設就由 Maia 下棋 |
-| `OPPONENT_BEGINNER`、`OPPONENT_EASY`、`OPPONENT_STRONG` | 三種對手的強度，1 到 5，預設 3、2、1。下一盤開始生效，對照見 [`opponents.md`](../docs/opponents.md) |
+| `OPPONENT_BEGINNER`、`OPPONENT_EASY`、`OPPONENT_STRONG` | 三種對手的強度，1 到 5，預設 3、2、1。爸媽在設定頁選過的棋盤，以設定頁為準。下一盤開始生效，對照見 [`opponents.md`](../docs/opponents.md) |
 | `-hints` / `HINTS=1` | 沒動棋子時按一下會提示該走哪一步（預設關閉） |
 | `-ai-delay 3s` | 讓電腦每步固定想這麼久（平常是隨機 0.5 到 2.2 秒），用來試「思考中」的畫面 |
 | `-data` / `DATA_DIR` | 存檔目錄，`memory` = 不存檔 |
 | `-addr` / `PORT` | 監聽位址 |
 | `-max-searches` | 引擎同時最多算幾步，所有棋盤合計（預設 1） |
 | `BOARD_TOKENS` | `棋盤id:token,棋盤id:token`。沒有 `-dev` 時必填，token 至少 24 個字元 |
-| `CARDS` | 角色卡：`code:棋盤id:對手,…`，對手是 `beginner`、`easy`、`strong`、`family`（一起學）、`two`（兩個人自己下）。見下面 |
+| `CARDS` | 角色卡和家長卡：`code:棋盤id:對手,…`，對手是 `beginner`、`easy`、`strong`、`family`（一起學）、`two`（兩個人自己下），家長卡寫 `parent`。見下面 |
 | `CORS_ORIGINS` | 允許的模擬器來源，逗號分隔（`-dev` 時 localhost 都可以） |
 
 ## 角色卡
@@ -51,8 +51,8 @@ log 出現 `using Maia` 就對了。沒有指定 Maia 時用 Stockfish（`brew i
 
 ```bash
 go run ./cmd/server -new-cards nephew-01
-# 印出 CARDS 的內容，五張卡各一個隨機 code。放進環境變數（這是秘密，不要 commit），
-# 再把 https://<後端>/c/<code> 寫進卡片。
+# 印出 CARDS 的內容，每張卡一個隨機 code。放進環境變數（這是秘密，不要 commit），
+# 再把 https://<後端>/c/<code> 寫進卡片。最後一個 parent 是家長卡，寫 https://<後端>/p/<code>。
 ```
 
 - 還沒走第一步：棋盤最慢 2 秒內換好並播對手的招呼音效。已經開始下：下一盤才換。
@@ -60,6 +60,16 @@ go run ./cmd/server -new-cards nephew-01
 - code 只能換那塊棋盤的對手和哪一邊，看不到棋局。外流或卡片不見了，從 `CARDS` 拿掉就失效。
 - 開網頁（GET）不會改變任何東西，要網頁裡的程式送 POST 才算，所以通訊軟體的預覽不會換到對手。
 - `-dev` 而且沒設 `CARDS` 時，`/c/dev.easy.sim-xxxxxx` 這種網址可以給模擬棋盤用。
+
+## 家長卡：爸媽的設定頁
+
+`https://<後端>/p/<code>` 可以調三種對手的強度（各五級）、聲音和燈光亮度，也看得到棋盤多久前有動靜。爸媽在 iPhone 上把它加到主畫面，之後就像 App 一樣打開。
+
+- code 留在網址裡，不存在瀏覽器：iPhone 主畫面上的網頁跟 Safari 不共用 cookie 和儲存空間。所以加到主畫面時，網址要是完整的 `/p/<code>`。
+- 家長卡和角色卡互不相通：角色卡的 code 打不開設定頁，家長卡的 code 也換不了對手。
+- 聲音和亮度跟著棋盤的下一個請求送過去：開局前約 2 秒內，下棋中是下次拿起棋子或按按鈕。強度從下一盤算起，還沒走第一步就是這一盤。
+- 外流時，把 `CARDS` 裡 `parent` 那個 code 換成新的（再跑一次 `-new-cards`，只拿最後一個），重寫家長卡，爸媽重新加到主畫面。
+- 模擬器按 ⚙️ 就會打開（要接 Go 後端）。自己打網址是 `/p/dev.parent.sim-xxxxxx`。
 
 ## 部署
 

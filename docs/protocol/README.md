@@ -190,7 +190,26 @@ A card that switches to or from `two` takes effect at once while nobody has made
 of a game and in `free_play`, otherwise with the next game. The board greets `two` with
 the sound `opponent_family`.
 
-### 4.5 Later (not in v1)
+### 4.5 Parents' settings page: `/p/{code}`
+
+Not used by the board. The parents' card holds `https://<backend>/p/<code>`. Its code is a secret
+of its own, with the same rules as in §4.4; codes of character cards do not open this page, and
+this one does not work under `/c/`.
+
+- `GET /p/{code}` shows the page and changes nothing.
+- `GET /p/{code}/state` returns what the page shows:
+  `{"volume":6,"brightness":40,"steps":{"beginner":3,"easy":2,"strong":1},"unsent":false,"steps_apply":"next_game","board":"playing","seen_seconds":12}`.
+  `unsent` = the board has not been sent the volume and brightness yet. `board` is `new` (never
+  connected), `open` (on, no moves yet), `playing` or `quiet`. There is no heartbeat (§8), so `quiet`
+  can mean switched off or just not in use.
+- `POST /p/{code}/state` with any of `volume` (0-10), `brightness` (10-100) and `steps` (1-5 each)
+  changes those fields and returns the same object.
+
+Volume and brightness reach the board as `settings` (§5) in the response to its next request: within
+about 2 s before the first move, with the next lift or button press during a game or in `free_play`,
+otherwise with `/hello`. Steps count for the next game, or for the current one while it has no moves.
+
+### 4.6 Later (not in v1)
 - `POST /v1/games` – upload games played offline (PGN).
 - Firmware OTA: an optional `fw_update` field in the `/hello` response.
 
@@ -227,7 +246,7 @@ one-shot and only sent at the transition:
 | `trail` | no | A light that runs along `path` (2–8 squares, first to last) in color `c`, on top of `leds`: about 1 s, then 0.5 s pause. `times` = how often; without it for as long as the screen is shown |
 | `poll_ms` | no | If set, the board sends a `report` with no new input after this many ms even if nothing changed (e.g. AI still thinking, or waiting for a character card before the first move, §4.4). Absent = don't poll |
 | `game` | no | Current game, `null` when no game is active. `side` = the side the player at the board controls (`"w"`/`"b"`; `two_player`: the side to move). `mode` = `"vs_ai"` / `"two_player"`. `level` = 0 easy, 1 strong, 2 beginner (not in order of strength). `flip`: see §3. Used for offline takeover |
-| `settings` | no | `{"volume":0-10,"brightness":0-100}`. Absent = unchanged. Firmware stores them in NVS |
+| `settings` | no | `{"volume":0-10,"brightness":0-100}`. Absent = unchanged. Sent with every `/hello` and once after the parents changed something (§4.5). Firmware stores them in NVS. It scales the colors by `brightness` first and limits the LED current afterwards, so 100 never exceeds the limit |
 
 Light effects. The simulator shows them. The exact formulas of every `anim` are in
 `simulator/js/effects.js`, which is the reference for the firmware; `fx` and `trail` are in
